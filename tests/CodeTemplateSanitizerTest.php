@@ -66,4 +66,29 @@ class CodeTemplateSanitizerTest extends TestCase {
         $this->assertStringNotContainsString('?>', $out);
         $this->assertStringContainsString('<div>ok</div>', $out);
     }
+
+    public function test_deduplicates_non_adjacent_tokens() {
+        $this->assertSame(
+            ['{{a}}', '{{b}}', '{{c}}'],
+            $this->sanitizer->find_unsafe_tokens('{{a}}{{b}}{{a}}{{c}}')
+        );
+    }
+
+    public function test_handles_multiple_verbatim_blocks() {
+        $input = '{% verbatim %}{{ x }}{% endverbatim %}{{ bad }}{% verbatim %}{{ y }}{% endverbatim %}';
+        $this->assertSame(['{{ bad }}'], $this->sanitizer->find_unsafe_tokens($input));
+    }
+
+    public function test_unterminated_verbatim_still_reports_later_tokens() {
+        $this->assertSame(['{{ bad }}'], $this->sanitizer->find_unsafe_tokens('{% verbatim %}{{ bad }}'));
+    }
+
+    public function test_many_unterminated_verbatim_openers_stay_fast() {
+        // Regression guard: the previous regex was O(n^2) here and took over
+        // two minutes at this size.
+        $input = str_repeat('{% verbatim %}', 50000);
+        $started = microtime(true);
+        $this->sanitizer->find_unsafe_tokens($input);
+        $this->assertLessThan(2.0, microtime(true) - $started);
+    }
 }
