@@ -66,28 +66,16 @@ class SPG_Theme_Template_Scanner {
     /**
      * Theme PHP files, child first, one directory deep.
      *
+     * The third argument makes core walk the parent theme too. It merges with
+     * "$files += scandir( parent )", and PHP's union operator keeps the left
+     * operand on a key collision, so the child theme already wins. This is the
+     * same call WP_Theme::get_post_templates() uses to find "Template Name:".
+     *
      * Protected so tests can supply a fixture list instead of a real theme.
      *
      * @return array<string,string> relative => absolute
      */
     protected function get_theme_files(): array {
-        $files  = array();
-        $themes = array( wp_get_theme() );
-
-        $parent = $themes[0]->parent();
-        if ( $parent ) {
-            $themes[] = $parent;
-        }
-
-        foreach ( $themes as $theme ) {
-            foreach ( $theme->get_files( 'php', 1 ) as $relative => $absolute ) {
-                // Child theme is visited first; never let the parent overwrite.
-                if ( ! isset( $files[ $relative ] ) ) {
-                    $files[ $relative ] = $absolute;
-                }
-            }
-        }
-
-        return $files;
+        return (array) wp_get_theme()->get_files( 'php', 1, true );
     }
 }
