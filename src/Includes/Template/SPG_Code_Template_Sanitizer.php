@@ -22,6 +22,11 @@ class SPG_Code_Template_Sanitizer {
     public function sanitize( $value ) {
         $value = str_ireplace( array( '<?php', '<?=', '?>' ), '', (string) $value );
 
+        // Also drop a bare short open tag: PHP treats "<?" as an opener when
+        // short_open_tag is enabled. This removes an "<?xml" declaration too, which
+        // is the right trade for an HTML body fragment, where one is never valid.
+        $value = str_replace( '<?', '', $value );
+
         if ( ! current_user_can( 'unfiltered_html' ) ) {
             $value = wp_kses_post( $value );
         }

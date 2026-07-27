@@ -54,4 +54,16 @@ class CodeTemplateSanitizerTest extends TestCase {
     public function test_deduplicates_repeated_tokens() {
         $this->assertSame(['{{ a }}'], $this->sanitizer->find_unsafe_tokens('{{ a }}{{ a }}'));
     }
+
+    public function test_strips_bare_short_open_tag() {
+        $this->assertStringNotContainsString('<?', $this->sanitizer->sanitize('<? echo 1; '));
+    }
+
+    public function test_strips_php_tags_even_without_unfiltered_html() {
+        SPG_Test_State::$can['unfiltered_html'] = false;
+        $out = $this->sanitizer->sanitize('<?php echo "x"; ?><?= $y ?><? echo 2; ?><div>ok</div>');
+        $this->assertStringNotContainsString('<?', $out);
+        $this->assertStringNotContainsString('?>', $out);
+        $this->assertStringContainsString('<div>ok</div>', $out);
+    }
 }
