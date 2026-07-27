@@ -1,0 +1,10 @@
+{
+    "name": "perdesigna/spg-dev-tools",
+    "description": "Development tooling for Simplify Pages Generator, kept out of the runtime vendor tree.",
+    "require": {
+        "phpunit/phpunit": "^11.5"
+    },
+    "config": {
+        "vendor-dir": "vendor"
+    }
+}
