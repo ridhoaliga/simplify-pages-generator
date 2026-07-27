@@ -1,0 +1,22 @@
+# OS / editor cruft
+.DS_Store
+Thumbs.db
+*.swp
+*~
+.idea/
+.vscode/
+
+# Build & test output
+node_modules/
+*.log
+.phpunit.result.cache
+coverage/
+
+# Compiled translations are generated from the .po sources
+languages/*.mo
+
+# NOTE: vendor/ and includes/twig/vendor/ are intentionally committed.
+# WordPress plugins deploy as a directory copy, so a missing vendor/ means a
+# fatal require() at plugin load. Composer manifests are kept alongside them
+# (composer.json + includes/twig/composer.lock) so the tree can still be
+# rebuilt reproducibly if you later add a release build step.

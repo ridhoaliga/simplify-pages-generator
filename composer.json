@@ -1,0 +1,21 @@
+{
+    "name": "perdesigna/simplify-pages-generator",
+    "description": "WordPress plugin to generate virtual pages from data sources.",
+    "type": "wordpress-plugin",
+    "license": "GPL-2.0-or-later",
+    "version": "1.1.0",
+    "autoload": {
+        "psr-4": {
+            "SimplifyPagesGenerator\\": "src/"
+        }
+    },
+    "authors": [
+        {
+            "name": "Ridho Aliga",
+            "email": "ridho@perdesigna.com"
+        }
+    ],
+    "minimum-stability": "dev",
+    "prefer-stable": true,
+    "require": {}
+}

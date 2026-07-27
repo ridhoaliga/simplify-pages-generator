@@ -1,0 +1,402 @@
+<?php
+namespace SimplifyPagesGenerator\Admin;
+
+if ( ! defined( 'ABSPATH' ) ) {
+    exit;
+}
+
+use SimplifyPagesGenerator\Includes\Simplify_Pages_Generator_Data_Handler;
+
+/**
+ * The admin-specific functionality of the plugin.
+ *
+ * @link       https://perdesigna.com
+ * @since      1.0.0
+ *
+ * @package    Simplify_Pages_Generator
+ * @subpackage Simplify_Pages_Generator/admin
+ */
+
+/**
+ * The admin-specific functionality of the plugin.
+ *
+ * Defines the plugin name, version, and two examples hooks for how to
+ * enqueue the admin-specific stylesheet and JavaScript.
+ *
+ * @package    Simplify_Pages_Generator
+ * @subpackage Simplify_Pages_Generator/admin
+ * @author     Ridho Aliga <ridho@perdesigna.com>
+ */
+class Simplify_Pages_Generator_Admin {
+
+    private $plugin_name;
+    private $version;
+
+    public function __construct($plugin_name, $version) {
+        $this->plugin_name = $plugin_name;
+        $this->version = $version;
+
+        // admin_enqueue_scripts is registered by the loader in
+        // Simplify_Pages_Generator::define_admin_hooks(); do not re-add it here.
+        add_filter('parent_file', array($this, 'set_current_parent_menu'));
+        add_action('admin_post_spg_save_settings', array($this, 'save_settings'));
+    }
+
+    public function enqueue_scripts($hook) {
+        // Only load on our plugin's add/edit page
+        if ($hook !== 'toplevel_page_spg-main' && $hook !== 'spg_page_spg-add-new') {
+            return;
+        }
+        wp_enqueue_media(); // Enqueue WordPress media scripts
+
+        // Enqueue Select2
+        wp_enqueue_style('select2', 'https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css', array(), '4.1.0-rc.0');
+        wp_enqueue_script('select2', 'https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js', array('jquery'), '4.1.0-rc.0', true);
+    }
+
+    public function add_admin_menu() {
+        add_menu_page(
+            __('Simplify Page Generator', 'simplify-pages-generator'),
+            __('SPG', 'simplify-pages-generator'),
+            'manage_options',
+            'spg-main',
+            array($this, 'display_main_page'),
+            'data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjAiIGhlaWdodD0iMjAiIHZpZXdCb3g9IjAgMCAyNCAyNCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIiBmaWxsPSJjdXJyZW50Q29sb3IiPjxwYXRoIGZpbGwtcnVsZT0iZXZlbm9kZCIgY2xpcC1ydWxlPSJldmVub2RkIiBkPSJNMTIgMjEuMzVsLTEuNDUtMS4zMkM1LjQgMTUuMzYgMiAxMi4yOCAyIDguNSAyIDUuNDIgNC40MiAzIDcuNSAzYzEuNzQgMCAzLjQxLjgxIDQuNSAyLjA5QzEzLjA5IDMuODEgMTQuNzYgMyAxNi41IDMgMTkuNTggMyAyMiA1LjQyIDIyIDguNWMwIDMuNzgtMy40IDYuODYtOC41NSAxMS41NEwxMiAyMS4zNXogTTExIDdoMnY0aDR2MmgtNHY0aC0ydjAtNEg3di0yaDRWN3oiLz48L3N2Zz4=',
+            25
+        );
+
+        // Submenu for "All Projects" (points to the same page as the main menu)
+        add_submenu_page(
+            'spg-main', // parent slug
+            __('All Projects', 'simplify-pages-generator'), // page title
+            __('All Projects', 'simplify-pages-generator'), // menu title
+            'manage_options', // capability
+            'spg-main', // menu slug (same as parent to make it default)
+            array($this, 'display_main_page') // callback
+        );
+
+        // Submenu for "Add New"
+        add_submenu_page(
+            'spg-main', // parent slug
+            __('Add New', 'simplify-pages-generator'), // page title
+            __('Add New', 'simplify-pages-generator'), // menu title
+            'manage_options', // capability
+            'spg-add-new', // menu slug (unique for add/edit page)
+            array($this, 'display_edit_page') // callback
+        );
+    }
+
+    public function display_main_page() {
+        include_once plugin_dir_path( dirname( __FILE__, 2 ) ) . 'admin/partials/simplify-pages-generator-admin-display.php';
+    }
+
+    public function display_edit_page() {
+        include_once plugin_dir_path( dirname( __FILE__, 2 ) ) . 'admin/partials/simplify-pages-generator-admin-edit.php';
+    }
+
+    public function register_settings() {
+        register_setting('spg_options_group', 'spg_settings', array($this, 'sanitize_settings'));
+
+        // Note: admin_post_spg_save_settings is already hooked in the constructor.
+        add_action('admin_post_spg_delete_set', array($this, 'delete_set'));
+
+        // Register sitemap settings
+        register_setting('spg_sitemap_options_group', 'spg_sitemap_frequency');
+        register_setting('spg_sitemap_options_group', 'spg_sitemap_priority');
+
+        // AJAX hooks for data preview
+        add_action('wp_ajax_spg_get_preview_data', array($this, 'ajax_get_preview_data'));
+        add_action('wp_ajax_spg_get_all_generated_urls', array($this, 'ajax_get_all_generated_urls'));
+        add_action('wp_ajax_spg_fetch_now', array($this, 'ajax_fetch_now'));
+        add_action('wp_ajax_spg_get_posts_for_entity_type', array($this, 'ajax_get_posts_for_entity_type'));
+    }
+
+    public function ajax_get_posts_for_entity_type() {
+        if (!isset($_POST['nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['nonce'])),'spg_get_posts_nonce')) {
+            wp_send_json_error('Invalid nonce');
+        }
+        if (!current_user_can('manage_options')) {
+            wp_send_json_error('Permission denied');
+        }
+
+        $post_type = isset($_POST['post_type']) ? sanitize_text_field(wp_unslash($_POST['post_type'])) : 'page';
+
+        $posts = get_posts(array(
+            'post_type' => $post_type,
+            'posts_per_page' => -1,
+            'post_status' => 'any', // Include drafts, private, etc.
+        ));
+
+        $results = array();
+        foreach ($posts as $post) {
+            $results[] = array(
+                'id' => $post->ID,
+                'text' => $post->post_title
+            );
+        }
+
+        wp_send_json_success($results);
+    }
+
+    public function ajax_fetch_now() {
+        if (!isset($_POST['nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['nonce'])),'spg_fetch_now_nonce')) {
+            wp_send_json_error('Invalid nonce');
+        }
+        if (!current_user_can('manage_options')) {
+            wp_send_json_error('Permission denied');
+        }
+
+        $set_id = intval($_POST['set_id']);
+        $settings = get_option('spg_settings', array());
+        $current_set = isset($settings[$set_id]) ? $settings[$set_id] : null;
+
+        if (!$current_set) {
+            wp_send_json_error('Settings not found.');
+        }
+
+        // Delete the caches to force a refetch (data + derived slug map)
+        delete_transient('spg_data_cache_' . $set_id);
+        delete_transient('spg_slugmap_' . $set_id);
+
+        // Refetch the data to repopulate the cache
+        $data_handler = new Simplify_Pages_Generator_Data_Handler();
+        $data = $data_handler->get_source_data_for_set($current_set, $set_id);
+
+        if (empty($data)) {
+            wp_send_json_error('No data found in source.');
+        }
+
+        wp_send_json_success(sprintf('Successfully fetched %d rows.', count($data)));
+    }
+
+    public function ajax_get_all_generated_urls() {
+        if (!isset($_POST['nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['nonce'])),'spg_preview_nonce')) {
+            wp_send_json_error('Invalid nonce');
+        }
+        if (!current_user_can('manage_options')) {
+            wp_send_json_error('Permission denied');
+        }
+
+        $set_id = intval($_POST['set_id']);
+        $settings = get_option('spg_settings', array());
+        $current_set = isset($settings[$set_id]) ? $settings[$set_id] : null;
+
+        if (!$current_set || empty($current_set['url_format'])) {
+            wp_send_json_error('Settings or URL format not found.');
+        }
+
+        $data_handler = new Simplify_Pages_Generator_Data_Handler();
+        $data = $data_handler->get_source_data_for_set($current_set, $set_id);
+
+        if (empty($data)) {
+            wp_send_json_error('No data found in source.');
+        }
+        
+        $url_format = $current_set['url_format'];
+        $home_url = home_url('/');
+        $generated_urls = [];
+
+        foreach ($data as $row) {
+            $url = $url_format;
+            foreach ($row as $key => $value) {
+                $url = str_replace('{{spg_' . $key . '}}', sanitize_title((string)$value), $url);
+            }
+
+            $trailing_slash_setting = isset($current_set['trailing_slash_setting']) ? $current_set['trailing_slash_setting'] : 'default';
+
+            switch ($trailing_slash_setting) {
+                case 'without':
+                    $url = untrailingslashit($url);
+                    break;
+                case 'default':
+                default:
+                    $url = user_trailingslashit($url);
+                    break;
+            }
+
+            $generated_urls[] = $home_url . ltrim($url, '/');
+        }
+
+        $per_page = isset($_POST['per_page']) ? intval($_POST['per_page']) : 10;
+        $page = max(1, isset($_POST['page']) ? intval($_POST['page']) : 1);
+        $total_items = count($generated_urls);
+
+        // -1 means "all". Clamp to at least 1 either way so the division below
+        // cannot raise DivisionByZeroError on a crafted per_page=0.
+        $per_page = ($per_page === -1) ? max(1, $total_items) : max(1, $per_page);
+
+        $total_pages = (int) ceil($total_items / $per_page);
+        $offset = ($page - 1) * $per_page;
+
+        $paginated_urls = array_slice($generated_urls, $offset, $per_page);
+
+        wp_send_json_success(array(
+            'urls' => $paginated_urls,
+            'total_pages' => $total_pages,
+            'current_page' => $page,
+            'total_items' => $total_items
+        ));
+    }
+
+    public function ajax_get_preview_data() {
+        if (!isset($_POST['nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['nonce'])),'spg_preview_nonce')) {
+            wp_send_json_error('Invalid nonce');
+        }
+        if (!current_user_can('manage_options')) {
+            wp_send_json_error('Permission denied');
+        }
+
+        $set_id = intval($_POST['set_id']);
+        $settings = get_option('spg_settings', array());
+        $current_set = isset($settings[$set_id]) ? $settings[$set_id] : null;
+
+        if (!$current_set) {
+            wp_send_json_error('Settings not found.');
+        }
+
+        $data_handler = new Simplify_Pages_Generator_Data_Handler();
+        $data = $data_handler->get_source_data_for_set($current_set, $set_id);
+
+        if (empty($data)) {
+            wp_send_json_error('No data found in source.');
+        }
+
+        $per_page = max(1, isset($_POST['per_page']) ? intval($_POST['per_page']) : 5);
+        $page = max(1, isset($_POST['page']) ? intval($_POST['page']) : 1);
+        $total_items = count($data);
+        $total_pages = (int) ceil($total_items / $per_page);
+        $offset = ($page - 1) * $per_page;
+
+        $paginated_data = array_slice($data, $offset, $per_page);
+
+        wp_send_json_success(array(
+            'data' => $paginated_data,
+            'total_pages' => $total_pages,
+            'current_page' => $page,
+            'header' => !empty($data) ? array_keys(reset($data)) : [],
+            'first_row' => !empty($data) ? reset($data) : null,
+            'total_items' => $total_items
+        ));
+    }
+
+    public function save_settings() {
+        // Verify nonce
+        if (!isset($_POST['spg_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['spg_nonce'])), 'spg_save_action')) {
+            wp_die('Nonce verification failed!');
+        }
+        if (!current_user_can('manage_options')) {
+            wp_die('Permission denied');
+        }
+
+        // Get existing settings and the current set ID
+        $settings = get_option('spg_settings', array());
+        $set_id = isset($_POST['set_id']) ? intval($_POST['set_id']) : -1;
+
+        // If it's a new set, find the next available ID
+        if ($set_id === -1) {
+            $set_id = !empty($settings) ? max(array_keys($settings)) + 1 : 0;
+        }
+
+        // Get existing data for this set, primarily to preserve the creation date
+        $existing_set_data = isset($settings[$set_id]) ? $settings[$set_id] : [];
+
+        // Build the final, fully sanitized data array from scratch to avoid nulls.
+        // Every $_POST read goes through wp_unslash() first: WordPress slashes
+        // the superglobals, so without it a name like O'Brien is stored as
+        // O\'Brien and the extra slash compounds on each save.
+        $sanitized_set_data = array(
+            'set_name'                 => isset($_POST['set_name']) ? sanitize_text_field(wp_unslash($_POST['set_name'])) : '',
+            'source_type'              => isset($_POST['source_type']) ? sanitize_text_field(wp_unslash($_POST['source_type'])) : 'csv',
+            'csv_attachment_id'        => isset($_POST['csv_attachment_id']) ? intval($_POST['csv_attachment_id']) : 0,
+            'gsheet_url'               => isset($_POST['gsheet_url']) ? esc_url_raw(wp_unslash($_POST['gsheet_url'])) : '',
+            'entity_type'              => isset($_POST['entity_type']) ? sanitize_text_field(wp_unslash($_POST['entity_type'])) : 'page',
+            'template_page'            => isset($_POST['template_page']) ? intval($_POST['template_page']) : 0,
+            'url_format'               => isset($_POST['url_format']) ? sanitize_text_field(trim(wp_unslash($_POST['url_format']))) : '',
+            'sitemap_filename'         => isset($_POST['sitemap_filename']) ? sanitize_title(trim(wp_unslash($_POST['sitemap_filename']))) : '',
+            'sitemap_frequency'        => isset($_POST['sitemap_frequency']) ? sanitize_text_field(wp_unslash($_POST['sitemap_frequency'])) : 'daily',
+            'sitemap_priority'         => isset($_POST['sitemap_priority']) ? floatval($_POST['sitemap_priority']) : 0.5,
+            'trailing_slash_setting'   => isset($_POST['trailing_slash_setting']) ? sanitize_text_field(wp_unslash($_POST['trailing_slash_setting'])) : 'default',
+            'sync_frequency'           => isset($_POST['sync_frequency']) ? sanitize_text_field(wp_unslash($_POST['sync_frequency'])) : 'live',
+            'hide_template_page'       => isset($_POST['hide_template_page']) ? 1 : 0,
+            'include_in_search'        => isset($_POST['include_in_search']) ? 1 : 0,
+            'last_updated'             => current_time('mysql'),
+            'date_created'             => isset($existing_set_data['date_created']) ? $existing_set_data['date_created'] : current_time('mysql'),
+        );
+
+        // Delete the caches for this set ID to force a refresh on next load
+        delete_transient('spg_data_cache_' . $set_id);
+        delete_transient('spg_slugmap_' . $set_id);
+
+        // Calculate total rows from the source data (this will also refresh the cache)
+        $data_handler = new Simplify_Pages_Generator_Data_Handler();
+        $source_data = $data_handler->get_source_data_for_set($sanitized_set_data, $set_id);
+        $sanitized_set_data['total_rows'] = count($source_data);
+
+        // Assign the fully sanitized data to the main settings array
+        $settings[$set_id] = $sanitized_set_data;
+        
+        // Save the entire settings array back to the database
+        update_option('spg_settings', $settings);
+
+        // Flush rewrite rules to make the new URLs work immediately
+        flush_rewrite_rules();
+
+        // Redirect back to the edit page
+        wp_redirect(add_query_arg(
+            array(
+                'page' => 'spg-add-new',
+                'action' => 'edit',
+                'id' => $set_id,
+                'settings-updated' => 'true'
+            ),
+            admin_url('admin.php')
+        ));
+        exit;
+    }
+
+    public function delete_set() {
+        if (!current_user_can('manage_options')) {
+            wp_die('Permission denied');
+        }
+
+        $set_id = isset($_GET['id']) ? intval($_GET['id']) : -1;
+        $nonce = isset($_GET['_wpnonce']) ? sanitize_text_field(wp_unslash($_GET['_wpnonce'])) : '';
+        if ($set_id < 0 || !wp_verify_nonce($nonce, 'spg_delete_set_' . $set_id)) {
+            wp_die('Security check failed');
+        }
+
+        $settings = get_option('spg_settings', array());
+
+        if (isset($settings[$set_id])) {
+            unset($settings[$set_id]);
+            update_option('spg_settings', $settings);
+            // Clean up derived caches for the removed set.
+            delete_transient('spg_data_cache_' . $set_id);
+            delete_transient('spg_slugmap_' . $set_id);
+        }
+
+        wp_redirect(admin_url('admin.php?page=spg-main&deleted=true'));
+        exit;
+    }
+
+    public function sanitize_settings($input) {
+        // This is a fallback, main sanitization is in save_settings
+        return $input;
+    }
+
+    /**
+     * Sets the current parent menu file to highlight the main plugin menu.
+     *
+     * @param string $parent_file The parent file.
+     * @return string The modified parent file.
+     */
+    public function set_current_parent_menu($parent_file) {
+        global $submenu_file;
+
+        if (isset($_GET['page']) && $_GET['page'] === 'spg-add-new') {
+            $submenu_file = 'spg-main'; // Highlight 'All Projects' submenu
+            return 'spg-main'; // Highlight main 'SPG' menu
+        }
+        return $parent_file;
+    }
+}
