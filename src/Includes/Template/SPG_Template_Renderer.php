@@ -72,4 +72,72 @@ class SPG_Template_Renderer {
     public static function uses_synthetic_post( array $set ) {
         return empty( $set['template_page'] ) && self::SOURCE_ELEMENTOR !== self::get_source( $set );
     }
+
+    /**
+     * The post that supplies title, excerpt, author and dates for this set.
+     *
+     * Returns the real page when template_page points at one. Otherwise, for
+     * code and theme-file sets, returns a synthetic post built from the set so
+     * every caller keeps receiving the same type. Elementor sets require a real
+     * page and get null.
+     *
+     * @param array $set
+     * @return WP_Post|null
+     */
+    public function resolve_template_post( array $set ) {
+        $template_page_id = isset( $set['template_page'] ) ? (int) $set['template_page'] : 0;
+
+        if ( $template_page_id > 0 ) {
+            $post = get_post( $template_page_id );
+            if ( $post ) {
+                return $post;
+            }
+        }
+
+        if ( self::SOURCE_ELEMENTOR === self::get_source( $set ) ) {
+            return null;
+        }
+
+        return $this->build_synthetic_post( $set );
+    }
+
+    /**
+     * @param array $set
+     * @return WP_Post
+     */
+    private function build_synthetic_post( array $set ) {
+        $title = trim( (string) ( isset( $set['virtual_title'] ) ? $set['virtual_title'] : '' ) );
+        if ( '' === $title ) {
+            $title = (string) ( isset( $set['set_name'] ) ? $set['set_name'] : '' );
+        }
+
+        $created  = (string) ( isset( $set['date_created'] ) ? $set['date_created'] : current_time( 'mysql' ) );
+        $modified = (string) ( isset( $set['last_updated'] ) ? $set['last_updated'] : $created );
+
+        return new WP_Post(
+            (object) array(
+                // Never queried; create_virtual_post() assigns the same constant.
+                'ID'                => 2000000000,
+                'post_author'       => 0,
+                'post_date'         => $created,
+                'post_date_gmt'     => $created,
+                'post_content'      => '',
+                'post_title'        => $title,
+                'post_excerpt'      => (string) ( isset( $set['virtual_excerpt'] ) ? $set['virtual_excerpt'] : '' ),
+                'post_status'       => 'publish',
+                'comment_status'    => 'closed',
+                'ping_status'       => 'closed',
+                'post_name'         => '',
+                'post_modified'     => $modified,
+                'post_modified_gmt' => $modified,
+                'post_parent'       => 0,
+                'guid'              => '',
+                'menu_order'        => 0,
+                'post_type'         => 'spg_virtual_page',
+                'post_mime_type'    => '',
+                'comment_count'     => 0,
+                'filter'            => 'raw',
+            )
+        );
+    }
 }

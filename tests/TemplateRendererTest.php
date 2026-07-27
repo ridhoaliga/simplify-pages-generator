@@ -66,4 +66,60 @@ class TemplateRendererTest extends TestCase {
     public function test_code_with_template_page_uses_the_real_post() {
         $this->assertFalse(SPG_Template_Renderer::uses_synthetic_post(['template_source' => 'code', 'template_page' => 5]));
     }
+
+    // --- resolve_template_post -------------------------------------------
+
+    public function test_resolves_the_real_post_when_template_page_is_set() {
+        SPG_Test_State::$posts[7] = new WP_Post(['ID' => 7, 'post_title' => 'Real Page']);
+        $post = $this->renderer()->resolve_template_post(['template_source' => 'code', 'template_page' => 7]);
+        $this->assertSame(7, $post->ID);
+        $this->assertSame('Real Page', $post->post_title);
+    }
+
+    public function test_elementor_without_a_page_resolves_to_null() {
+        $this->assertNull($this->renderer()->resolve_template_post(['template_source' => 'elementor']));
+    }
+
+    public function test_elementor_with_a_missing_page_resolves_to_null() {
+        $this->assertNull($this->renderer()->resolve_template_post([
+            'template_source' => 'elementor',
+            'template_page'   => 999,
+        ]));
+    }
+
+    public function test_builds_synthetic_post_from_set_fields() {
+        $post = $this->renderer()->resolve_template_post([
+            'template_source' => 'code',
+            'virtual_title'   => 'Product {{spg_name}}',
+            'virtual_excerpt' => 'Buy {{spg_name}}',
+            'date_created'    => '2026-01-01 00:00:00',
+            'last_updated'    => '2026-02-02 00:00:00',
+        ]);
+
+        $this->assertSame('Product {{spg_name}}', $post->post_title);
+        $this->assertSame('Buy {{spg_name}}', $post->post_excerpt);
+        $this->assertSame('', $post->post_content);
+        $this->assertSame('spg_virtual_page', $post->post_type);
+        $this->assertSame('publish', $post->post_status);
+        $this->assertSame('2026-01-01 00:00:00', $post->post_date);
+        $this->assertSame('2026-02-02 00:00:00', $post->post_modified_gmt);
+    }
+
+    public function test_synthetic_title_falls_back_to_set_name() {
+        $post = $this->renderer()->resolve_template_post([
+            'template_source' => 'code',
+            'virtual_title'   => '   ',
+            'set_name'        => 'My Set',
+        ]);
+        $this->assertSame('My Set', $post->post_title);
+    }
+
+    public function test_synthetic_post_is_used_when_template_page_is_missing_from_db() {
+        $post = $this->renderer()->resolve_template_post([
+            'template_source' => 'code',
+            'template_page'   => 999,
+            'set_name'        => 'Fallback Set',
+        ]);
+        $this->assertSame('Fallback Set', $post->post_title);
+    }
 }
