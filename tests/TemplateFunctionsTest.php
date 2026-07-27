@@ -44,6 +44,13 @@ class TemplateFunctionsTest extends TestCase {
         $this->assertStringContainsString('&lt;script&gt;', $output);
     }
 
+    public function test_null_column_value_is_returned_rather_than_defaulted() {
+        // Pins array_key_exists() over isset(): a present-but-null column must
+        // not silently become the default.
+        spg_set_current_row(['note' => null]);
+        $this->assertNull(spg_field('note', 'fallback'));
+    }
+
     public function test_clearing_the_row_empties_the_helpers() {
         spg_set_current_row(['name' => 'Acme']);
         spg_set_current_row(null);
