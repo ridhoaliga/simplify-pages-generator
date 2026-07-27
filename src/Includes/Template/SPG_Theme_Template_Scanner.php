@@ -15,6 +15,13 @@ class SPG_Theme_Template_Scanner {
     const HEADER    = 'SPG Template';
 
     /**
+     * Per-request memo for resolve(), keyed by theme-relative path.
+     *
+     * @var array<string,string|false>
+     */
+    private $resolved = array();
+
+    /**
      * @return array<string,string> Theme-relative path => friendly name.
      */
     public function get_templates() {
@@ -58,9 +65,18 @@ class SPG_Theme_Template_Scanner {
             return false;
         }
 
+        // Memoised for the request: this is called once per theme-file set on
+        // every front-end request via has_usable_template(), and each miss costs
+        // up to three file_exists() calls inside locate_template().
+        if ( array_key_exists( $relative_path, $this->resolved ) ) {
+            return $this->resolved[ $relative_path ];
+        }
+
         $located = locate_template( $relative_path );
 
-        return $located ? $located : false;
+        $this->resolved[ $relative_path ] = $located ? $located : false;
+
+        return $this->resolved[ $relative_path ];
     }
 
     /**

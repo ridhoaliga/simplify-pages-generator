@@ -64,7 +64,35 @@ class TemplateRendererTest extends TestCase {
     }
 
     public function test_code_with_template_page_uses_the_real_post() {
+        SPG_Test_State::$posts[5] = new WP_Post(['ID' => 5]);
         $this->assertFalse(SPG_Template_Renderer::uses_synthetic_post(['template_source' => 'code', 'template_page' => 5]));
+    }
+
+    public function test_uses_synthetic_post_agrees_with_resolve_for_a_deleted_page() {
+        // A template_page pointing at a deleted post still resolves to a
+        // synthetic post. If these two disagreed, the SEO branch would query
+        // postmeta for an ID no row has and silently return nothing.
+        $set = ['template_source' => 'code', 'template_page' => 999, 'set_name' => 'Fallback Set'];
+
+        $this->assertTrue(SPG_Template_Renderer::uses_synthetic_post($set));
+        $this->assertSame('Fallback Set', $this->renderer()->resolve_template_post($set)->post_title);
+    }
+
+    public function test_theme_file_without_a_page_uses_synthetic_post() {
+        $this->assertTrue(SPG_Template_Renderer::uses_synthetic_post(['template_source' => 'theme_file']));
+    }
+
+    public function test_non_scalar_source_defaults_without_warning() {
+        // Casting an array to string emits a PHP warning that would land in the
+        // rendered page under WP_DEBUG_DISPLAY.
+        set_error_handler(static function ($no, $str) {
+            throw new ErrorException($str);
+        });
+        try {
+            $this->assertSame('elementor', SPG_Template_Renderer::get_source(['template_source' => ['code']]));
+        } finally {
+            restore_error_handler();
+        }
     }
 
     // --- resolve_template_post -------------------------------------------

@@ -35,7 +35,14 @@ class SPG_Template_Renderer {
      * @return string
      */
     public static function get_source( array $set ) {
-        $source  = isset( $set['template_source'] ) ? (string) $set['template_source'] : '';
+        // Guard the cast: this runs on parse_request for every front-end
+        // request, and casting an array would emit a PHP warning straight into
+        // the rendered page when WP_DEBUG_DISPLAY is on.
+        $source = '';
+        if ( isset( $set['template_source'] ) && is_scalar( $set['template_source'] ) ) {
+            $source = (string) $set['template_source'];
+        }
+
         $allowed = array( self::SOURCE_ELEMENTOR, self::SOURCE_CODE, self::SOURCE_THEME_FILE );
 
         return in_array( $source, $allowed, true ) ? $source : self::SOURCE_ELEMENTOR;
@@ -66,11 +73,22 @@ class SPG_Template_Renderer {
      * True when this set has no backing WordPress page and its metadata comes
      * from the set itself.
      *
+     * This must agree with resolve_template_post() for every input, including a
+     * template_page that points at a deleted post: that case still yields a
+     * synthetic post, and a caller that believed otherwise would query postmeta
+     * for an ID no row has and silently get empty SEO data back.
+     *
      * @param array $set
      * @return bool
      */
     public static function uses_synthetic_post( array $set ) {
-        return empty( $set['template_page'] ) && self::SOURCE_ELEMENTOR !== self::get_source( $set );
+        if ( self::SOURCE_ELEMENTOR === self::get_source( $set ) ) {
+            return false;
+        }
+
+        $template_page_id = isset( $set['template_page'] ) ? (int) $set['template_page'] : 0;
+
+        return $template_page_id <= 0 || ! get_post( $template_page_id );
     }
 
     /**

@@ -68,6 +68,18 @@ class ThemeTemplateScannerTest extends TestCase {
         $this->assertFalse((new FakeScanner())->resolve('../../wp-config.php'));
     }
 
+    public function test_resolve_is_memoised_within_the_request() {
+        // has_usable_template() calls this once per theme-file set on every
+        // front-end request, and each miss costs up to three file_exists().
+        // Dropping the stub proves the second call never reached locate_template.
+        SPG_Test_State::$located['spg/product.php'] = '/theme/spg/product.php';
+        $scanner = new FakeScanner();
+        $this->assertSame('/theme/spg/product.php', $scanner->resolve('spg/product.php'));
+
+        SPG_Test_State::$located = [];
+        $this->assertSame('/theme/spg/product.php', $scanner->resolve('spg/product.php'));
+    }
+
     public function test_resolve_returns_false_when_not_found() {
         $this->assertFalse((new FakeScanner())->resolve('missing.php'));
     }
