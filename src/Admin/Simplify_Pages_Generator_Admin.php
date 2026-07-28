@@ -49,6 +49,14 @@ class Simplify_Pages_Generator_Admin {
         if ($hook !== 'toplevel_page_spg-main' && $hook !== 'spg_page_spg-add-new') {
             return;
         }
+
+        // Drop the theme-template scan here, on the only screens that read it.
+        // Its day-long transient exists to absorb repeat calls within one page
+        // render; kept across page loads it would instead hide a template file
+        // a developer just added for up to 24 hours. The front end resolves
+        // paths through locate_template() and never touches this cache.
+        $this->flush_theme_template_cache();
+
         wp_enqueue_media(); // Enqueue WordPress media scripts
 
         // Enqueue Select2
