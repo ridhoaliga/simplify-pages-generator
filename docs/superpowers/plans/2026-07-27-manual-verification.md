@@ -22,6 +22,45 @@ Still to check by hand:
 - [ ] Elementor SPG visibility conditions still hide and show per row
 - [ ] A set whose `template_page` points at a **deleted** page still 404s rather than rendering something odd
 
+## Phase B — verified 2026-07-28
+
+Ran with two temporary test sets and a test theme fragment, both removed afterwards; `spg_settings` was backed up and restored, and the site is back to its single production set.
+
+**Code Editor source** — `/spgcode/{{spg_slug}}`, no backing page:
+
+- [x] Renders inside the theme layout, header and footer present, 200
+- [x] `{{spg_column}}` substituted per row; zero `{{spg_` tokens left in the output
+- [x] Synthetic post supplies SEO — `<title>TEST Hotel Dekat Abdul Muis</title>` and `<meta name="description" content="Meta description for hotel-dekat-abdul-muis">`, both rendered from `virtual_title` / `virtual_excerpt`
+- [x] Hand-written markup is **not** mangled: the body came out as `<article class="spgtest"><h1>…</h1><p>slug is …</p><p>hotel: …</p></article>`, with only the `<p>` tags actually written
+- [x] Virtual pages appear in site search with `include_in_search` on — two `/spgcode/` results for a term matching only the title
+- [x] No PHP warning, notice or fatal in the output
+
+**Theme File source** — `/spgtheme/{{spg_slug}}`, no backing page:
+
+- [x] A file declaring `/* SPG Template: Test Layout */` was discovered and resolved to its absolute path
+- [x] `$spg_set_id` in scope — rendered `data-set="2"`
+- [x] `$spg_row` and `$spg_post` in scope, both correct
+- [x] `spg_the_field()` output correct and escaped
+- [x] `wp_enqueue_style()` called from inside the fragment actually loaded — confirms the `wp`-before-`wp_head` timing
+- [x] Zero placeholders left, zero PHP errors
+
+**Synthetic sitemap and the GMT conversion:**
+
+- [x] `/sitemap-spgcode.xml` returned 800 URLs, valid XML
+- [x] `<lastmod>` was `2026-07-28T07:58:37+00:00` for a `last_updated` of `2026-07-28 14:58:37` — exactly seven hours behind, which is the whole point of the fix on this UTC+7 site
+
+**Twig sandbox against a live payload:**
+
+- [x] A code template containing `{{ ["id"]|map("system")|join }}` rendered as inert text; the page still returned 200 and its other placeholders still worked
+- [x] Isolated from `wptexturize` (which mangles quoted payloads on its own) by rendering a quote-free, column-driven payload directly: blocked with `Twig\Sandbox\SecurityNotAllowedFilterError`. The sandbox is what stops it, not quote curling.
+
+**Regression, with two page-less sets present:**
+
+- [x] `wp_head` stayed clean — no undefined-index warning from `add_noindex_to_template_page()`
+- [x] The production Elementor set kept working throughout
+
+Not covered, still needs a browser and an admin session: the Template postbox show/hide behaviour, CodeMirror initialisation, and the save-time validation notices.
+
 ## Setting up for the rest
 
 The remaining sections need test sets, which do not exist yet. Back the option up first so you can restore it exactly:
