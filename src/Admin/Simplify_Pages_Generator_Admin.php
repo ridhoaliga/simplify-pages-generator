@@ -111,6 +111,8 @@ class Simplify_Pages_Generator_Admin {
         add_action('wp_ajax_spg_get_all_generated_urls', array($this, 'ajax_get_all_generated_urls'));
         add_action('wp_ajax_spg_fetch_now', array($this, 'ajax_fetch_now'));
         add_action('wp_ajax_spg_get_posts_for_entity_type', array($this, 'ajax_get_posts_for_entity_type'));
+
+        add_action('admin_notices', array($this, 'render_admin_notices'));
     }
 
     public function ajax_get_posts_for_entity_type() {
@@ -341,7 +343,9 @@ class Simplify_Pages_Generator_Admin {
 
         // Assign the fully sanitized data to the main settings array
         $settings[$set_id] = $sanitized_set_data;
-        
+
+        $this->store_validation_notices($sanitized_set_data);
+
         // Save the entire settings array back to the database
         update_option('spg_settings', $settings);
 
@@ -409,6 +413,65 @@ class Simplify_Pages_Generator_Admin {
             : SPG_Template_Renderer::SOURCE_ELEMENTOR;
 
         return in_array($value, $allowed, true) ? $value : SPG_Template_Renderer::SOURCE_ELEMENTOR;
+    }
+
+    /**
+     * Queue admin notices for a set that saved but cannot render.
+     *
+     * The set is stored either way so the user does not lose their work; the
+     * front end simply skips it until the problem is fixed.
+     *
+     * @param array $set
+     */
+    private function store_validation_notices($set) {
+        $notices = array();
+        $source  = SPG_Template_Renderer::get_source($set);
+
+        if (SPG_Template_Renderer::SOURCE_CODE === $source && '' === trim((string) $set['code_template'])) {
+            $notices[] = __('Template Source is set to Code Editor but the template is empty. This set will not serve any pages until you add markup.', 'simplify-pages-generator');
+        }
+
+        if (SPG_Template_Renderer::SOURCE_THEME_FILE === $source) {
+            $scanner = new \SimplifyPagesGenerator\Includes\Template\SPG_Theme_Template_Scanner();
+            if (false === $scanner->resolve($set['theme_template_file'])) {
+                $notices[] = __('The selected theme template file could not be found. This set will not serve any pages until you choose an existing file.', 'simplify-pages-generator');
+            }
+        }
+
+        if (SPG_Template_Renderer::uses_synthetic_post($set) && '' === trim((string) $set['virtual_title'])) {
+            $notices[] = __('Page Title is required when no Template Page is selected, otherwise generated pages would have an empty title.', 'simplify-pages-generator');
+        }
+
+        if (SPG_Template_Renderer::SOURCE_CODE === $source) {
+            $unsafe = (new SPG_Code_Template_Sanitizer())->find_unsafe_tokens($set['code_template']);
+            if (!empty($unsafe)) {
+                $notices[] = sprintf(
+                    /* translators: %s: comma-separated list of template tokens */
+                    __('These placeholders are not SPG columns and Twig will render them as empty text: %s. Wrap them in {%% verbatim %%} if they belong to another framework.', 'simplify-pages-generator'),
+                    implode(', ', array_slice($unsafe, 0, 5))
+                );
+            }
+        }
+
+        if (!empty($notices)) {
+            set_transient('spg_admin_notices_' . get_current_user_id(), $notices, 60);
+        }
+    }
+
+    /**
+     * Render and clear any notices queued by the last save.
+     */
+    public function render_admin_notices() {
+        $key     = 'spg_admin_notices_' . get_current_user_id();
+        $notices = get_transient($key);
+        if (empty($notices) || !is_array($notices)) {
+            return;
+        }
+        delete_transient($key);
+
+        foreach ($notices as $notice) {
+            printf('<div class="notice notice-warning is-dismissible"><p>%s</p></div>', esc_html($notice));
+        }
     }
 
     /**
