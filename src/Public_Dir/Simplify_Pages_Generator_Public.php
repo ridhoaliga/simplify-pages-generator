@@ -36,6 +36,9 @@ class Simplify_Pages_Generator_Public {
     /** @var SPG_Template_Renderer|null */
     private $renderer = null;
 
+    /** @var bool Whether wpautop was removed and still needs restoring. */
+    private $restore_wpautop = false;
+
     /** @var Environment|null Shared Twig environment, see render_with_data(). */
     private static $twig_env = null;
 
@@ -241,6 +244,14 @@ class Simplify_Pages_Generator_Public {
             }
         }
 
+        // wpautop is registered on the_content at priority 10 ahead of our own
+        // filter, so it would inject <p>/<br> into hand-written markup. Drop it
+        // here; filter_the_content() puts it back once our content is done, so
+        // sidebar widgets calling the_content() on other posts keep theirs.
+        if (SPG_Template_Renderer::SOURCE_ELEMENTOR !== SPG_Template_Renderer::get_source((array) $this->virtual_set)) {
+            $this->restore_wpautop = (bool) remove_filter('the_content', 'wpautop');
+        }
+
         // Prime the object cache so core lookups such as
         // get_post( get_queried_object_id() ) resolve to this virtual post
         // instead of returning null for the fake ID. Without this, functions
@@ -261,7 +272,16 @@ class Simplify_Pages_Generator_Public {
 
     public function filter_the_content($content) {
         if ($this->virtual_post_to_display !== null && is_main_query() && in_the_loop()) {
-            return $this->render_with_data($content, $this->current_virtual_page_row);
+            $rendered = $this->render_with_data($content, $this->current_virtual_page_row);
+
+            // Put wpautop back now that our markup is past it, so any later
+            // the_content() call in the page still gets paragraph handling.
+            if ($this->restore_wpautop) {
+                add_filter('the_content', 'wpautop');
+                $this->restore_wpautop = false;
+            }
+
+            return $rendered;
         }
         return $content;
     }
