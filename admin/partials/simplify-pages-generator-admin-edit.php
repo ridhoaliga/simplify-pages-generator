@@ -125,23 +125,6 @@ input:checked + .spg-slider:before { transform: translateX(26px); }
                                                 <p class="description"><?php _e('Select the type of content to generate.', 'simplify-pages-generator'); ?></p>
                                             </td>
                                         </tr>
-                                        <tr>
-                                            <th scope="row"><?php _e('Template Page', 'simplify-pages-generator'); ?></th>
-                                            <td>
-                                                <select id="spg_template_page_select" name="template_page" style="width: 75%;">
-                                                    <?php
-                                                    $selected_page_id = isset($current_set['template_page']) ? $current_set['template_page'] : 0;
-                                                    if ($selected_page_id) {
-                                                        $page = get_post($selected_page_id);
-                                                        if ($page) {
-                                                            echo '<option value="' . esc_attr($page->ID) . '" selected="selected">' . esc_html($page->post_title) . '</option>';
-                                                        }
-                                                    }
-                                                    ?>
-                                                </select>
-                                                <a href="<?php echo get_edit_post_link($selected_page_id); ?>" id="spg_edit_template_link" target="_blank" class="button button-secondary" style="margin-left: 10px; <?php echo $selected_page_id ? '' : 'display:none;'; ?>"><?php _e('Edit Page', 'simplify-pages-generator'); ?></a>
-                                            </td>
-                                        </tr>
                                     </table>
                                 </div>
                                 <div id="project-advanced" class="project-tab-content" style="display: none;">
@@ -168,6 +151,94 @@ input:checked + .spg-slider:before { transform: translateX(26px); }
                                         </tr>
                                     </table>
                                 </div>
+                            </div>
+                        </div>
+
+                        <div class="postbox">
+                            <h2 class="hndle"><span><?php _e('Template', 'simplify-pages-generator'); ?></span></h2>
+                            <div class="inside">
+                                <table class="form-table">
+                                    <tr>
+                                        <th scope="row"><label for="spg_template_source"><?php _e('Template Source', 'simplify-pages-generator'); ?></label></th>
+                                        <td>
+                                            <?php $template_source = isset($current_set['template_source']) ? $current_set['template_source'] : 'elementor'; ?>
+                                            <select id="spg_template_source" name="template_source">
+                                                <option value="elementor" <?php selected($template_source, 'elementor'); ?>><?php _e('Elementor Page', 'simplify-pages-generator'); ?></option>
+                                                <option value="code" <?php selected($template_source, 'code'); ?>><?php _e('Code Editor', 'simplify-pages-generator'); ?></option>
+                                                <option value="theme_file" <?php selected($template_source, 'theme_file'); ?>><?php _e('Theme File', 'simplify-pages-generator'); ?></option>
+                                            </select>
+                                            <p class="description"><?php _e('Where the markup for each generated page comes from.', 'simplify-pages-generator'); ?></p>
+                                        </td>
+                                    </tr>
+                                    <tr id="spg_template_page_row">
+                                        <th scope="row"><?php _e('Template Page', 'simplify-pages-generator'); ?></th>
+                                        <td>
+                                            <select id="spg_template_page_select" name="template_page" style="width: 75%;">
+                                                <?php
+                                                $selected_page_id = isset($current_set['template_page']) ? $current_set['template_page'] : 0;
+                                                if ($selected_page_id) {
+                                                    $page = get_post($selected_page_id);
+                                                    if ($page) {
+                                                        echo '<option value="' . esc_attr($page->ID) . '" selected="selected">' . esc_html($page->post_title) . '</option>';
+                                                    }
+                                                }
+                                                ?>
+                                            </select>
+                                            <a href="<?php echo esc_url(get_edit_post_link($selected_page_id)); ?>" id="spg_edit_template_link" target="_blank" class="button button-secondary" style="margin-left: 10px; <?php echo $selected_page_id ? '' : 'display:none;'; ?>"><?php _e('Edit Page', 'simplify-pages-generator'); ?></a>
+                                            <p class="description spg-template-page-optional" style="display:none;"><?php _e('Optional. Leave empty to run without a WordPress page and supply the title below instead.', 'simplify-pages-generator'); ?></p>
+                                        </td>
+                                    </tr>
+                                    <tr id="spg_code_template_row" style="display:none;">
+                                        <th scope="row"><label for="spg_code_template"><?php _e('Template Code', 'simplify-pages-generator'); ?></label></th>
+                                        <td>
+                                            <textarea id="spg_code_template" name="code_template" rows="18" class="large-text code"><?php echo esc_textarea(isset($current_set['code_template']) ? $current_set['code_template'] : ''); ?></textarea>
+                                            <p class="description"><?php _e('HTML with Twig placeholders such as <code>{{spg_name}}</code>. Shortcodes work. PHP is not executed and its tags are stripped on save.', 'simplify-pages-generator'); ?></p>
+                                        </td>
+                                    </tr>
+                                    <tr id="spg_theme_file_row" style="display:none;">
+                                        <th scope="row"><label for="spg_theme_template_file"><?php _e('Theme File', 'simplify-pages-generator'); ?></label></th>
+                                        <td>
+                                            <?php
+                                            $scanner = new \SimplifyPagesGenerator\Includes\Template\SPG_Theme_Template_Scanner();
+                                            $theme_templates = $scanner->get_templates();
+                                            $selected_theme_file = isset($current_set['theme_template_file']) ? $current_set['theme_template_file'] : '';
+                                            ?>
+                                            <select id="spg_theme_template_file" name="theme_template_file">
+                                                <option value=""><?php _e('— Select a file —', 'simplify-pages-generator'); ?></option>
+                                                <?php foreach ($theme_templates as $relative => $label) : ?>
+                                                    <option value="<?php echo esc_attr($relative); ?>" <?php selected($selected_theme_file, $relative); ?>><?php echo esc_html($label . ' (' . $relative . ')'); ?></option>
+                                                <?php endforeach; ?>
+                                            </select>
+                                            <?php if (empty($theme_templates)) : ?>
+                                                <p class="description"><?php _e('No theme files declare an SPG template. Add a header comment <code>/* SPG Template: My Layout */</code> to a PHP file in your theme.', 'simplify-pages-generator'); ?></p>
+                                            <?php endif; ?>
+                                            <?php
+                                            if ($selected_theme_file) {
+                                                $resolved = $scanner->resolve($selected_theme_file);
+                                                if ($resolved) {
+                                                    echo '<p class="description" style="color:#1e7e34;">' . esc_html__('Resolved:', 'simplify-pages-generator') . ' <code>' . esc_html($resolved) . '</code></p>';
+                                                } else {
+                                                    echo '<p class="description" style="color:#b32d2e;"><strong>' . esc_html__('Not found:', 'simplify-pages-generator') . '</strong> <code>' . esc_html($selected_theme_file) . '</code></p>';
+                                                }
+                                            }
+                                            ?>
+                                        </td>
+                                    </tr>
+                                    <tr class="spg-virtual-meta-row" style="display:none;">
+                                        <th scope="row"><label for="spg_virtual_title"><?php _e('Page Title', 'simplify-pages-generator'); ?></label></th>
+                                        <td>
+                                            <input type="text" id="spg_virtual_title" name="virtual_title" class="large-text" value="<?php echo esc_attr(isset($current_set['virtual_title']) ? $current_set['virtual_title'] : ''); ?>" />
+                                            <p class="description"><?php _e('Required when no Template Page is selected. Accepts <code>{{spg_column}}</code>.', 'simplify-pages-generator'); ?></p>
+                                        </td>
+                                    </tr>
+                                    <tr class="spg-virtual-meta-row" style="display:none;">
+                                        <th scope="row"><label for="spg_virtual_excerpt"><?php _e('Meta Description', 'simplify-pages-generator'); ?></label></th>
+                                        <td>
+                                            <textarea id="spg_virtual_excerpt" name="virtual_excerpt" rows="3" class="large-text"><?php echo esc_textarea(isset($current_set['virtual_excerpt']) ? $current_set['virtual_excerpt'] : ''); ?></textarea>
+                                            <p class="description"><?php _e('Accepts <code>{{spg_column}}</code>.', 'simplify-pages-generator'); ?></p>
+                                        </td>
+                                    </tr>
+                                </table>
                             </div>
                         </div>
 
@@ -563,6 +634,41 @@ input:checked + .spg-slider:before { transform: translateX(26px); }
 
         toggleSourceFields();
         $('#spg_source_type').on('change', toggleSourceFields);
+
+        // Template source switching. Mirrors toggleSourceFields() above so the
+        // page has one consistent show/hide idiom.
+        function toggleTemplateSourceFields() {
+            const source = $('#spg_template_source').val();
+            const isElementor = source === 'elementor';
+
+            $('#spg_code_template_row').toggle(source === 'code');
+            $('#spg_theme_file_row').toggle(source === 'theme_file');
+            $('.spg-template-page-optional').toggle(!isElementor);
+
+            // Metadata fields only matter when there is no page to take it from.
+            const hasPage = !!$('#spg_template_page_select').val();
+            $('.spg-virtual-meta-row').toggle(!isElementor && !hasPage);
+        }
+
+        toggleTemplateSourceFields();
+        $('#spg_template_source').on('change', toggleTemplateSourceFields);
+        $('#spg_template_page_select').on('change', toggleTemplateSourceFields);
+
+        // Initialise CodeMirror when core provided settings and the editor is
+        // actually on screen; initialising a hidden textarea mis-measures it.
+        let spgEditorInstance = null;
+        function initCodeEditor() {
+            if (spgEditorInstance || !window.spgCodeEditorSettings || !wp.codeEditor) {
+                return;
+            }
+            if (!$('#spg_code_template_row').is(':visible')) {
+                return;
+            }
+            spgEditorInstance = wp.codeEditor.initialize($('#spg_code_template'), window.spgCodeEditorSettings);
+        }
+
+        initCodeEditor();
+        $('#spg_template_source').on('change', initCodeEditor);
 
         const set_id = $('#set_id').val();
         let firstRowData = null;
