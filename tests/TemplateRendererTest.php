@@ -150,4 +150,79 @@ class TemplateRendererTest extends TestCase {
         ]);
         $this->assertSame('Fallback Set', $post->post_title);
     }
+
+    // --- render_body ------------------------------------------------------
+
+    public function test_code_source_returns_the_stored_template_verbatim() {
+        $body = $this->renderer()->render_body(
+            ['template_source' => 'code', 'code_template' => '<p>{{spg_name}}</p>'],
+            new WP_Post(['ID' => 1]),
+            ['name' => 'Acme'],
+            3
+        );
+        // Placeholders stay intact: Twig runs later, in filter_the_content().
+        $this->assertSame('<p>{{spg_name}}</p>', $body);
+    }
+
+    public function test_elementor_source_falls_back_to_post_content() {
+        $body = $this->renderer()->render_body(
+            ['template_source' => 'elementor'],
+            new WP_Post(['ID' => 1, 'post_content' => '<p>from page</p>']),
+            [],
+            0
+        );
+        $this->assertSame('<p>from page</p>', $body);
+    }
+
+    public function test_theme_fragment_executes_php_and_keeps_placeholders() {
+        SPG_Test_State::$located['fragment-ok.php'] = __DIR__ . '/fixtures/fragment-ok.php';
+
+        $body = $this->renderer()->render_body(
+            ['template_source' => 'theme_file', 'theme_template_file' => 'fragment-ok.php'],
+            new WP_Post(['ID' => 1, 'post_title' => 'Tmpl']),
+            ['city' => 'Jakarta'],
+            9
+        );
+
+        $this->assertStringContainsString('{{spg_name}}', $body, 'Twig placeholders must survive');
+        $this->assertStringContainsString('data-set="9"', $body, '$spg_set_id must be in scope');
+        $this->assertStringContainsString('<span class="city">Jakarta</span>', $body, 'spg_the_field must work');
+        $this->assertStringContainsString('<span class="raw">Jakarta</span>', $body, '$spg_row must be in scope');
+        $this->assertStringContainsString('<span class="post">Tmpl</span>', $body, '$spg_post must be in scope');
+    }
+
+    public function test_theme_fragment_row_is_cleared_afterwards() {
+        SPG_Test_State::$located['fragment-ok.php'] = __DIR__ . '/fixtures/fragment-ok.php';
+        $this->renderer()->render_body(
+            ['template_source' => 'theme_file', 'theme_template_file' => 'fragment-ok.php'],
+            new WP_Post(['ID' => 1]),
+            ['city' => 'Jakarta'],
+            1
+        );
+        $this->assertSame('', spg_field('city'), 'Row must not leak past the include');
+    }
+
+    public function test_throwing_fragment_yields_empty_body_and_discards_output() {
+        SPG_Test_State::$located['boom.php'] = __DIR__ . '/fixtures/fragment-throws.php';
+
+        $body = $this->renderer()->render_body(
+            ['template_source' => 'theme_file', 'theme_template_file' => 'boom.php'],
+            new WP_Post(['ID' => 1, 'post_content' => 'ignored']),
+            [],
+            0
+        );
+
+        $this->assertSame('', $body);
+        $this->assertStringNotContainsString('partial output', $body);
+    }
+
+    public function test_missing_theme_file_falls_back_to_post_content() {
+        $body = $this->renderer()->render_body(
+            ['template_source' => 'theme_file', 'theme_template_file' => 'nope.php'],
+            new WP_Post(['ID' => 1, 'post_content' => '<p>fallback</p>']),
+            [],
+            0
+        );
+        $this->assertSame('<p>fallback</p>', $body);
+    }
 }

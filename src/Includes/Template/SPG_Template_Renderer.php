@@ -120,6 +120,101 @@ class SPG_Template_Renderer {
     }
 
     /**
+     * The raw body for this set, with {{spg_}} placeholders still intact.
+     *
+     * Twig deliberately runs later, in filter_the_content(), which preserves
+     * the existing wpautop -> Twig -> do_shortcode ordering on the_content.
+     *
+     * @param array   $set
+     * @param WP_Post $template_post
+     * @param array   $row           Needed by theme fragments, ignored elsewhere.
+     * @param int     $set_id        Exposed to fragments as $spg_set_id.
+     * @return string
+     */
+    public function render_body( array $set, WP_Post $template_post, array $row, $set_id = 0 ) {
+        switch ( self::get_source( $set ) ) {
+            case self::SOURCE_CODE:
+                return (string) ( isset( $set['code_template'] ) ? $set['code_template'] : '' );
+
+            case self::SOURCE_THEME_FILE:
+                return $this->render_theme_file( $set, $template_post, $row, $set_id );
+
+            case self::SOURCE_ELEMENTOR:
+            default:
+                return $this->render_elementor( $template_post );
+        }
+    }
+
+    /**
+     * @param WP_Post $template_post
+     * @return string
+     */
+    private function render_elementor( WP_Post $template_post ) {
+        if ( class_exists( '\Elementor\Plugin' ) ) {
+            $html = \Elementor\Plugin::$instance->frontend->get_builder_content_for_display( $template_post->ID );
+            if ( ! empty( $html ) ) {
+                return $html;
+            }
+        }
+
+        return (string) $template_post->post_content;
+    }
+
+    /**
+     * @return string
+     */
+    private function render_theme_file( array $set, WP_Post $template_post, array $row, $set_id ) {
+        $file = $this->scanner->resolve( isset( $set['theme_template_file'] ) ? $set['theme_template_file'] : '' );
+
+        if ( false === $file ) {
+            $this->log( 'theme template not found: ' . (string) ( isset( $set['theme_template_file'] ) ? $set['theme_template_file'] : '' ) );
+
+            return (string) $template_post->post_content;
+        }
+
+        return $this->include_fragment( $file, $row, $template_post, (int) $set_id );
+    }
+
+    /**
+     * Execute a fragment and capture its output.
+     *
+     * A PHP parse error in the file cannot be caught and will still fatal, the
+     * same as any other theme file. Everything throwable is contained here.
+     *
+     * @return string
+     */
+    private function include_fragment( $file, array $row, WP_Post $template_post, $set_id ) {
+        // Names the fragment contract promises; used by the included file.
+        $spg_row    = $row;
+        $spg_post   = $template_post;
+        $spg_set_id = $set_id;
+
+        spg_set_current_row( $row );
+        ob_start();
+
+        try {
+            include $file;
+        } catch ( \Throwable $e ) {
+            ob_end_clean();
+            spg_set_current_row( null );
+            $this->log( 'theme template threw: ' . $e->getMessage() );
+
+            return '';
+        }
+
+        $output = ob_get_clean();
+        spg_set_current_row( null );
+
+        return (string) $output;
+    }
+
+    private function log( $message ) {
+        if ( defined( 'WP_DEBUG' ) && WP_DEBUG ) {
+            error_log( 'SPG: ' . $message );
+        }
+    }
+
+    /**
      * @param array $set
      * @return WP_Post
      */
