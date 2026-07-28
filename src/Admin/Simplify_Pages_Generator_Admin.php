@@ -6,6 +6,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 use SimplifyPagesGenerator\Includes\Simplify_Pages_Generator_Data_Handler;
+use SimplifyPagesGenerator\Includes\Template\SPG_Code_Template_Sanitizer;
+use SimplifyPagesGenerator\Includes\Template\SPG_Template_Renderer;
 
 /**
  * The admin-specific functionality of the plugin.
@@ -311,6 +313,11 @@ class Simplify_Pages_Generator_Admin {
             'gsheet_url'               => isset($_POST['gsheet_url']) ? esc_url_raw(wp_unslash($_POST['gsheet_url'])) : '',
             'entity_type'              => isset($_POST['entity_type']) ? sanitize_text_field(wp_unslash($_POST['entity_type'])) : 'page',
             'template_page'            => isset($_POST['template_page']) ? intval($_POST['template_page']) : 0,
+            'template_source'          => $this->sanitize_template_source($_POST),
+            'code_template'            => isset($_POST['code_template']) ? (new SPG_Code_Template_Sanitizer())->sanitize(wp_unslash($_POST['code_template'])) : '',
+            'theme_template_file'      => isset($_POST['theme_template_file']) ? sanitize_text_field(wp_unslash($_POST['theme_template_file'])) : '',
+            'virtual_title'            => isset($_POST['virtual_title']) ? sanitize_text_field(wp_unslash($_POST['virtual_title'])) : '',
+            'virtual_excerpt'          => isset($_POST['virtual_excerpt']) ? sanitize_textarea_field(wp_unslash($_POST['virtual_excerpt'])) : '',
             'url_format'               => isset($_POST['url_format']) ? sanitize_text_field(trim(wp_unslash($_POST['url_format']))) : '',
             'sitemap_filename'         => isset($_POST['sitemap_filename']) ? sanitize_title(trim(wp_unslash($_POST['sitemap_filename']))) : '',
             'sitemap_frequency'        => isset($_POST['sitemap_frequency']) ? sanitize_text_field(wp_unslash($_POST['sitemap_frequency'])) : 'daily',
@@ -382,6 +389,26 @@ class Simplify_Pages_Generator_Admin {
     public function sanitize_settings($input) {
         // This is a fallback, main sanitization is in save_settings
         return $input;
+    }
+
+    /**
+     * Only ever store a source the renderer recognises; anything else would
+     * silently fall back to Elementor at render time.
+     *
+     * @param array $post_data
+     * @return string
+     */
+    private function sanitize_template_source($post_data) {
+        $allowed = array(
+            SPG_Template_Renderer::SOURCE_ELEMENTOR,
+            SPG_Template_Renderer::SOURCE_CODE,
+            SPG_Template_Renderer::SOURCE_THEME_FILE,
+        );
+        $value = isset($post_data['template_source'])
+            ? sanitize_text_field(wp_unslash($post_data['template_source']))
+            : SPG_Template_Renderer::SOURCE_ELEMENTOR;
+
+        return in_array($value, $allowed, true) ? $value : SPG_Template_Renderer::SOURCE_ELEMENTOR;
     }
 
     /**
