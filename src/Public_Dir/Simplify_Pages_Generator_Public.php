@@ -24,6 +24,18 @@ class Simplify_Pages_Generator_Public {
     private $virtual_template_page_id = null;
     private $virtual_seo_data = ['title' => '', 'description' => ''];
 
+    /** @var array|null Settings of the set serving this request. */
+    private $virtual_set = null;
+
+    /** @var int|string|null Key of the set serving this request. */
+    private $virtual_set_id = null;
+
+    /** @var \WP_Post|null Resolved template post, real or synthetic. */
+    private $virtual_template_post = null;
+
+    /** @var SPG_Template_Renderer|null */
+    private $renderer = null;
+
     /** @var Environment|null Shared Twig environment, see render_with_data(). */
     private static $twig_env = null;
 
@@ -33,6 +45,14 @@ class Simplify_Pages_Generator_Public {
     public function __construct($plugin_name, $version) {
         $this->plugin_name = $plugin_name;
         $this->version = $version;
+    }
+
+    private function renderer() {
+        if ( null === $this->renderer ) {
+            $this->renderer = new SPG_Template_Renderer();
+        }
+
+        return $this->renderer;
     }
 
     public function init_hooks() {
@@ -155,17 +175,23 @@ class Simplify_Pages_Generator_Public {
 
         $all_settings = get_option('spg_settings', array());
         foreach ($all_settings as $set_id => $set) {
-            if (empty($set['url_format']) || empty($set['template_page'])) continue;
+            if (empty($set['url_format'])) continue;
+            // Replaces the old "must have a template_page" guard: code and
+            // theme-file sets are valid without one.
+            if (!$this->renderer()->has_usable_template($set)) continue;
 
             $slug_map = $this->get_slug_map_for_set($set, $set_id);
             if (empty($slug_map) || !isset($slug_map[$requested_path])) continue;
 
             $row = $slug_map[$requested_path];
-            $template_post = get_post((int)$set['template_page']);
+            $template_post = $this->renderer()->resolve_template_post($set);
             if ($template_post) {
                 $this->virtual_post_to_display = $this->create_virtual_post($template_post, $row, $set);
                 $this->current_virtual_page_row = $row;
-                $this->virtual_template_page_id = (int)$set['template_page'];
+                $this->virtual_template_page_id = isset($set['template_page']) ? (int)$set['template_page'] : 0;
+                $this->virtual_template_post = $template_post;
+                $this->virtual_set = $set;
+                $this->virtual_set_id = $set_id;
                 $this->virtual_seo_data = $this->get_seo_meta_data($this->virtual_template_page_id);
             }
             return;
@@ -195,14 +221,17 @@ class Simplify_Pages_Generator_Public {
         $wp_query->spg_virtual_page_data = $this->current_virtual_page_row;
         $wp_query->spg_template_page_id = $this->virtual_template_page_id;
         
-        // If the template page is built with Elementor, use its rendered output.
-        // Otherwise keep the template's own post_content (set in create_virtual_post)
-        // so non-Elementor template pages still render instead of going blank.
-        if (class_exists('\Elementor\Plugin')) {
-            $elementor_html_content = \Elementor\Plugin::$instance->frontend->get_builder_content_for_display($this->virtual_template_page_id);
-            if (!empty($elementor_html_content)) {
-                $this->virtual_post_to_display->post_content = $elementor_html_content;
-            }
+        // The renderer decides whether the body comes from Elementor, the admin
+        // code editor, or a theme fragment. An empty result keeps whatever
+        // create_virtual_post() already put in post_content.
+        $body = $this->renderer()->render_body(
+            (array) $this->virtual_set,
+            $this->virtual_template_post,
+            (array) $this->current_virtual_page_row,
+            $this->virtual_set_id
+        );
+        if ('' !== $body) {
+            $this->virtual_post_to_display->post_content = $body;
         }
 
         // Prime the object cache so core lookups such as
