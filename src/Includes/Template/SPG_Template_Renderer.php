@@ -184,28 +184,61 @@ class SPG_Template_Renderer {
      * @return string
      */
     private function include_fragment( $file, array $row, WP_Post $template_post, $set_id ) {
-        // Names the fragment contract promises; used by the included file.
+        // Names the fragment contract promises. They look unused here because
+        // the consumer is the included file, not this method - do not remove.
         $spg_row    = $row;
         $spg_post   = $template_post;
         $spg_set_id = $set_id;
 
         spg_set_current_row( $row );
+
+        // Remember the depth. A fragment is arbitrary theme PHP and may leave
+        // its own buffer open, or close one too many; unwind_buffers() below
+        // restores this exact level either way.
+        $level = ob_get_level();
         ob_start();
 
         try {
             include $file;
         } catch ( \Throwable $e ) {
-            ob_end_clean();
-            spg_set_current_row( null );
             $this->log( 'theme template threw: ' . $e->getMessage() );
+            $this->unwind_buffers( $level );
+            spg_set_current_row( null );
 
             return '';
         }
 
-        $output = ob_get_clean();
+        $output = $this->unwind_buffers( $level );
         spg_set_current_row( null );
 
-        return (string) $output;
+        return $output;
+    }
+
+    /**
+     * Restore the output-buffer stack to $level and return what we captured.
+     *
+     * Guards two ways a fragment can unbalance the stack:
+     *
+     * - It calls ob_start() and never closes it. A plain ob_get_clean() would
+     *   then close the fragment's buffer and leave ours open, swallowing the
+     *   whole rest of the page. We fold the strays back into ours instead.
+     * - It calls ob_end_clean() once too often and destroys our buffer. Reading
+     *   "the current buffer" would then steal output belonging to WordPress or
+     *   the theme, so we return nothing and leave the stack alone.
+     *
+     * @param int $level Depth recorded before our own ob_start().
+     * @return string
+     */
+    private function unwind_buffers( $level ) {
+        while ( ob_get_level() > $level + 1 ) {
+            ob_end_flush();
+        }
+
+        if ( ob_get_level() <= $level ) {
+            return '';
+        }
+
+        return (string) ob_get_clean();
     }
 
     private function log( $message ) {

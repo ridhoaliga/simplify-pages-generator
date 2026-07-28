@@ -216,6 +216,49 @@ class TemplateRendererTest extends TestCase {
         $this->assertStringNotContainsString('partial output', $body);
     }
 
+    public function test_fragment_leaving_a_buffer_open_does_not_leak_one() {
+        // A stray ob_start() in the fragment would otherwise leave OUR buffer
+        // open, swallowing everything WordPress renders after this point.
+        SPG_Test_State::$located['leaks.php'] = __DIR__ . '/fixtures/fragment-leaks-buffer.php';
+        $before = ob_get_level();
+
+        $body = $this->renderer()->render_body(
+            ['template_source' => 'theme_file', 'theme_template_file' => 'leaks.php'],
+            new WP_Post(['ID' => 1]),
+            [],
+            0
+        );
+
+        $this->assertSame($before, ob_get_level(), 'Buffer stack must be restored');
+        $this->assertStringContainsString('BEFORE', $body, 'Output before the stray ob_start must survive');
+        $this->assertStringContainsString('INNER', $body, 'The stray buffer must be folded back in');
+    }
+
+    public function test_fragment_closing_our_buffer_does_not_steal_an_outer_one() {
+        // The fragment destroys our buffer, so there is nothing of ours left to
+        // read. Reading "the current buffer" anyway would hand us output owned
+        // by WordPress or the theme.
+        SPG_Test_State::$located['overcloses.php'] = __DIR__ . '/fixtures/fragment-overcloses-buffer.php';
+
+        ob_start();
+        echo 'OUTER-OUTPUT-THAT-MUST-SURVIVE';
+        $before = ob_get_level();
+
+        $body = $this->renderer()->render_body(
+            ['template_source' => 'theme_file', 'theme_template_file' => 'overcloses.php'],
+            new WP_Post(['ID' => 1]),
+            [],
+            0
+        );
+
+        $level_after = ob_get_level();
+        $outer = ob_get_clean();
+
+        $this->assertSame($before, $level_after, 'Buffer stack must be restored');
+        $this->assertSame('', $body, 'Nothing of ours survived, so return nothing');
+        $this->assertStringContainsString('OUTER-OUTPUT-THAT-MUST-SURVIVE', $outer, 'Outer buffer must not be consumed');
+    }
+
     public function test_missing_theme_file_falls_back_to_post_content() {
         $body = $this->renderer()->render_body(
             ['template_source' => 'theme_file', 'theme_template_file' => 'nope.php'],
