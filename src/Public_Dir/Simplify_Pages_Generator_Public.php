@@ -224,14 +224,21 @@ class Simplify_Pages_Generator_Public {
         // The renderer decides whether the body comes from Elementor, the admin
         // code editor, or a theme fragment. An empty result keeps whatever
         // create_virtual_post() already put in post_content.
-        $body = $this->renderer()->render_body(
-            (array) $this->virtual_set,
-            $this->virtual_template_post,
-            (array) $this->current_virtual_page_row,
-            $this->virtual_set_id
-        );
-        if ('' !== $body) {
-            $this->virtual_post_to_display->post_content = $body;
+        //
+        // The instanceof should never fail: detect_and_prepare_virtual_request()
+        // writes this alongside $virtual_post_to_display in one block. It is here
+        // so that a future edit breaking that invariant degrades to the template's
+        // own content rather than throwing a TypeError on every front-end request.
+        if ($this->virtual_template_post instanceof WP_Post) {
+            $body = $this->renderer()->render_body(
+                (array) $this->virtual_set,
+                $this->virtual_template_post,
+                (array) $this->current_virtual_page_row,
+                $this->virtual_set_id
+            );
+            if ('' !== $body) {
+                $this->virtual_post_to_display->post_content = $body;
+            }
         }
 
         // Prime the object cache so core lookups such as
