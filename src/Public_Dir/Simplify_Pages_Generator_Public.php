@@ -389,8 +389,9 @@ class Simplify_Pages_Generator_Public {
 
         foreach ($all_settings as $set_id => $set) {
             if (count($virtual_posts_to_add) >= $max_results) break;
-            if (empty($set['include_in_search']) || empty($set['template_page']) || empty($set['url_format'])) continue;
-            $template_post = get_post((int)$set['template_page']);
+            if (empty($set['include_in_search']) || empty($set['url_format'])) continue;
+            if (!$this->renderer()->has_usable_template($set)) continue;
+            $template_post = $this->renderer()->resolve_template_post($set);
             if (!$template_post) continue;
             $data = $data_handler->get_source_data_for_set($set, $set_id);
             if (empty($data)) continue;
@@ -711,10 +712,16 @@ class Simplify_Pages_Generator_Public {
         // a clock-based value changes on every request and tells crawlers
         // nothing about whether the page actually changed.
         $template_post = !empty($set['template_page']) ? get_post((int) $set['template_page']) : null;
-        $lastmod_source = ($template_post && !empty($template_post->post_modified_gmt) && $template_post->post_modified_gmt !== '0000-00-00 00:00:00')
-            ? strtotime($template_post->post_modified_gmt . ' UTC')
-            : time();
-        $lastmod = gmdate('c', $lastmod_source);
+        if ($template_post && !empty($template_post->post_modified_gmt) && $template_post->post_modified_gmt !== '0000-00-00 00:00:00') {
+            $lastmod_source = strtotime($template_post->post_modified_gmt . ' UTC');
+        } elseif (!empty($set['last_updated'])) {
+            // Synthetic template posts have no wp_posts row; the set's own
+            // last_updated is the closest honest signal of change.
+            $lastmod_source = strtotime($set['last_updated']);
+        } else {
+            $lastmod_source = time();
+        }
+        $lastmod = gmdate('c', $lastmod_source ?: time());
 
         foreach ($data as $row) {
             $url = $this->build_url_from_format($set['url_format'], $row, $set);
