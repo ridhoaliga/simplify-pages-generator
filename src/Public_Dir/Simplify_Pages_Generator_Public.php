@@ -509,7 +509,11 @@ class Simplify_Pages_Generator_Public {
         }
 
         $template_id = $template_post->ID;
-        if (defined('WPSEO_VERSION')) { $yoast_title = get_post_meta($template_id, '_yoast_wpseo_title', true); $seo_data['title'] = $yoast_title; $seo_data['description'] = (string)get_post_meta($template_id, '_yoast_wpseo_metadesc', true); }
+        // Every branch casts to string: replace_seo_variables() runs str_replace()
+        // on the title, which silently returns an array instead of a string if
+        // the stored meta ever is one, and that array then flows into
+        // pre_get_document_title and Yoast's presentation object.
+        if (defined('WPSEO_VERSION')) { $seo_data['title'] = (string)get_post_meta($template_id, '_yoast_wpseo_title', true); $seo_data['description'] = (string)get_post_meta($template_id, '_yoast_wpseo_metadesc', true); }
         elseif (defined('RANK_MATH_VERSION')) { $seo_data['title'] = (string)get_post_meta($template_id, 'rank_math_title', true); $seo_data['description'] = (string)get_post_meta($template_id, 'rank_math_description', true); }
         elseif (defined('AIOSEO_VERSION')) { $aioseo_post_data = get_post_meta($template_id, '_aioseo_meta', true); $aioseo_meta = $aioseo_post_data ? json_decode($aioseo_post_data, true) : []; $seo_data['title'] = !empty($aioseo_meta['title']) ? (string)$aioseo_meta['title'] : (string)get_the_title($template_id); $seo_data['description'] = isset($aioseo_meta['description']) ? (string)$aioseo_meta['description'] : ''; }
         else { $seo_data['title'] = $template_post->post_title; $seo_data['description'] = $template_post->post_excerpt; }
