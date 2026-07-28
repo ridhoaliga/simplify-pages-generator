@@ -2,21 +2,20 @@
 namespace SimplifyPagesGenerator\Public_Dir;
 
 use SimplifyPagesGenerator\Includes\Simplify_Pages_Generator_Data_Handler;
+use SimplifyPagesGenerator\Includes\Template\SPG_Template_Renderer;
 use Twig\Loader\ArrayLoader;
 use Twig\Environment;
-use Elementor\Plugin;
+use Twig\Extension\SandboxExtension;
+use Twig\Sandbox\SecurityPolicy;
 use WP_Post;
 
 class Simplify_Pages_Generator_Public {
 
     /**
-     * Fake ID for the in-memory virtual post. MUST be > 0: WP_Post::get_instance()
-     * rejects IDs <= 0 before consulting the object cache, so a negative ID makes
-     * get_post() return null for the virtual page and triggers "Attempt to read
-     * property post_type on null" in core (shortlink, SEO, admin bar, ...).
-     * Chosen far above any realistic real post ID so it never collides.
+     * Kept as an alias so existing references keep working; the renderer owns
+     * the value, since it also builds synthetic posts that must use it.
      */
-    const VIRTUAL_POST_ID = 2000000000;
+    const VIRTUAL_POST_ID = SPG_Template_Renderer::VIRTUAL_POST_ID;
 
     private $plugin_name;
     private $version;
@@ -25,6 +24,21 @@ class Simplify_Pages_Generator_Public {
     private $current_virtual_page_row = null;
     private $virtual_template_page_id = null;
     private $virtual_seo_data = ['title' => '', 'description' => ''];
+
+    /** @var array|null Settings of the set serving this request. */
+    private $virtual_set = null;
+
+    /** @var int|string|null Key of the set serving this request. */
+    private $virtual_set_id = null;
+
+    /** @var \WP_Post|null Resolved template post, real or synthetic. */
+    private $virtual_template_post = null;
+
+    /** @var SPG_Template_Renderer|null */
+    private $renderer = null;
+
+    /** @var bool Whether wpautop was removed and still needs restoring. */
+    private $restore_wpautop = false;
 
     /** @var Environment|null Shared Twig environment, see render_with_data(). */
     private static $twig_env = null;
@@ -35,6 +49,14 @@ class Simplify_Pages_Generator_Public {
     public function __construct($plugin_name, $version) {
         $this->plugin_name = $plugin_name;
         $this->version = $version;
+    }
+
+    private function renderer() {
+        if ( null === $this->renderer ) {
+            $this->renderer = new SPG_Template_Renderer();
+        }
+
+        return $this->renderer;
     }
 
     public function init_hooks() {
@@ -157,18 +179,24 @@ class Simplify_Pages_Generator_Public {
 
         $all_settings = get_option('spg_settings', array());
         foreach ($all_settings as $set_id => $set) {
-            if (empty($set['url_format']) || empty($set['template_page'])) continue;
+            if (empty($set['url_format'])) continue;
+            // Replaces the old "must have a template_page" guard: code and
+            // theme-file sets are valid without one.
+            if (!$this->renderer()->has_usable_template($set)) continue;
 
             $slug_map = $this->get_slug_map_for_set($set, $set_id);
             if (empty($slug_map) || !isset($slug_map[$requested_path])) continue;
 
             $row = $slug_map[$requested_path];
-            $template_post = get_post((int)$set['template_page']);
+            $template_post = $this->renderer()->resolve_template_post($set);
             if ($template_post) {
                 $this->virtual_post_to_display = $this->create_virtual_post($template_post, $row, $set);
                 $this->current_virtual_page_row = $row;
-                $this->virtual_template_page_id = (int)$set['template_page'];
-                $this->virtual_seo_data = $this->get_seo_meta_data($this->virtual_template_page_id);
+                $this->virtual_template_page_id = isset($set['template_page']) ? (int)$set['template_page'] : 0;
+                $this->virtual_template_post = $template_post;
+                $this->virtual_set = $set;
+                $this->virtual_set_id = $set_id;
+                $this->virtual_seo_data = $this->get_seo_meta_data($template_post, $set);
             }
             return;
         }
@@ -197,14 +225,39 @@ class Simplify_Pages_Generator_Public {
         $wp_query->spg_virtual_page_data = $this->current_virtual_page_row;
         $wp_query->spg_template_page_id = $this->virtual_template_page_id;
         
-        // If the template page is built with Elementor, use its rendered output.
-        // Otherwise keep the template's own post_content (set in create_virtual_post)
-        // so non-Elementor template pages still render instead of going blank.
-        if (class_exists('\Elementor\Plugin')) {
-            $elementor_html_content = \Elementor\Plugin::$instance->frontend->get_builder_content_for_display($this->virtual_template_page_id);
-            if (!empty($elementor_html_content)) {
-                $this->virtual_post_to_display->post_content = $elementor_html_content;
+        // The renderer decides whether the body comes from Elementor, the admin
+        // code editor, or a theme fragment. An empty result keeps whatever
+        // create_virtual_post() already put in post_content.
+        //
+        // The instanceof should never fail: detect_and_prepare_virtual_request()
+        // writes this alongside $virtual_post_to_display in one block. It is here
+        // so that a future edit breaking that invariant degrades to the template's
+        // own content rather than throwing a TypeError on every front-end request.
+        if ($this->virtual_template_post instanceof WP_Post) {
+            $body = $this->renderer()->render_body(
+                (array) $this->virtual_set,
+                $this->virtual_template_post,
+                (array) $this->current_virtual_page_row,
+                $this->virtual_set_id
+            );
+            if ('' !== $body) {
+                $this->virtual_post_to_display->post_content = $body;
             }
+        }
+
+        // wpautop is registered on the_content at priority 10 ahead of our own
+        // filter, so it would inject <p>/<br> into hand-written markup. Drop it
+        // here; filter_the_content() puts it back once our content is done, so
+        // sidebar widgets calling the_content() on other posts keep theirs.
+        //
+        // Known limit: the restore only happens once our own content passes
+        // through the_content. A theme that renders a *different* post's
+        // the_content() before the main loop would see that one post lose its
+        // paragraphs. Restoring any earlier would defeat the removal, and if
+        // the_content is never called at all the removal is invisible anyway,
+        // since wpautop has no other trigger.
+        if (SPG_Template_Renderer::SOURCE_ELEMENTOR !== SPG_Template_Renderer::get_source((array) $this->virtual_set)) {
+            $this->restore_wpautop = (bool) remove_filter('the_content', 'wpautop');
         }
 
         // Prime the object cache so core lookups such as
@@ -227,7 +280,33 @@ class Simplify_Pages_Generator_Public {
 
     public function filter_the_content($content) {
         if ($this->virtual_post_to_display !== null && is_main_query() && in_the_loop()) {
-            return $this->render_with_data($content, $this->current_virtual_page_row);
+            $rendered = $this->render_with_data($content, $this->current_virtual_page_row);
+
+            // Put wpautop back now that our markup is past it, so any later
+            // the_content() call in the page still gets paragraph handling.
+            if ($this->restore_wpautop) {
+                add_filter('the_content', 'wpautop');
+
+                // add_filter appends to the end of the priority-10 bucket
+                // rather than wpautop's original slot, which would leave
+                // shortcode_unautop running *before* it. That function exists
+                // purely to strip the <p> wrapping wpautop adds around
+                // block-level shortcodes, so out of order it silently does
+                // nothing. Re-append it to put the pair back in sequence.
+                //
+                // This repairs the pair but not the whole bucket: prepend_attachment
+                // and wp_replace_insecure_home_url stay ahead of wpautop for the
+                // rest of the request, where core had them after. Neither depends
+                // on wpautop having run, so the trade is deliberate - rebuilding
+                // core's exact chain would mean re-registering filters we do not own.
+                if (remove_filter('the_content', 'shortcode_unautop')) {
+                    add_filter('the_content', 'shortcode_unautop');
+                }
+
+                $this->restore_wpautop = false;
+            }
+
+            return $rendered;
         }
         return $content;
     }
@@ -317,15 +396,18 @@ class Simplify_Pages_Generator_Public {
 
         foreach ($all_settings as $set_id => $set) {
             if (count($virtual_posts_to_add) >= $max_results) break;
-            if (empty($set['include_in_search']) || empty($set['template_page']) || empty($set['url_format'])) continue;
-            $template_post = get_post((int)$set['template_page']);
+            if (empty($set['include_in_search']) || empty($set['url_format'])) continue;
+            if (!$this->renderer()->has_usable_template($set)) continue;
+            $template_post = $this->renderer()->resolve_template_post($set);
             if (!$template_post) continue;
             $data = $data_handler->get_source_data_for_set($set, $set_id);
             if (empty($data)) continue;
 
-            // The virtual post's content is the template's content verbatim, so
-            // whether it matches is the same for every row of this set.
-            $content_matches = stripos((string) $template_post->post_content, $search_term) !== false;
+            // Match against what this set actually renders, which is no longer
+            // always the template post's content. Whichever body applies, it is
+            // the same for every row of the set, so test it once.
+            $searchable = $this->searchable_body_for_set($set, $template_post);
+            $content_matches = '' !== $searchable && stripos($searchable, $search_term) !== false;
 
             foreach ($data as $row) {
                 if (count($virtual_posts_to_add) >= $max_results) break;
@@ -345,6 +427,37 @@ class Simplify_Pages_Generator_Public {
         return array_values($posts);
     }
 
+    /**
+     * The text a set's generated pages can honestly be matched against.
+     *
+     * Before the new sources this was always the template post's content. It no
+     * longer is:
+     *
+     * - A code set stores its body in the settings. A code set that still has a
+     *   leftover template_page would otherwise be matched against that unrelated
+     *   Elementor page, injecting results that do not contain the term.
+     * - A theme fragment's body is only known by executing PHP once per row,
+     *   which a search query must not do, so those sets match on title alone.
+     * - A synthetic template post has no content at all.
+     *
+     * @param array         $set
+     * @param \WP_Post|null $template_post
+     * @return string Empty when the body cannot be known without rendering.
+     */
+    private function searchable_body_for_set(array $set, $template_post) {
+        switch (SPG_Template_Renderer::get_source($set)) {
+            case SPG_Template_Renderer::SOURCE_CODE:
+                return (string) (isset($set['code_template']) ? $set['code_template'] : '');
+
+            case SPG_Template_Renderer::SOURCE_THEME_FILE:
+                return '';
+
+            case SPG_Template_Renderer::SOURCE_ELEMENTOR:
+            default:
+                return $template_post ? (string) $template_post->post_content : '';
+        }
+    }
+
     public function register_virtual_post_type() {
         register_post_type('spg_virtual_page', ['public' => false, 'publicly_queryable' => true, 'show_ui' => false, 'show_in_menu' => false, 'query_var' => false, 'rewrite' => false, 'capability_type' => 'page', 'has_archive' => false, 'hierarchical' => false, 'supports' => ['title', 'editor', 'author', 'excerpt'], 'show_in_nav_menus' => false, 'show_in_admin_bar' => false, 'exclude_from_search' => true, 'label' => 'Virtual Page']);
     }
@@ -362,7 +475,11 @@ class Simplify_Pages_Generator_Public {
             $current_post_id = get_the_ID();
             $all_settings = get_option('spg_settings', array());
             foreach ($all_settings as $set) {
-                if (!empty($set['hide_template_page']) && (int)$set['template_page'] === $current_post_id) {
+                // Guard the key like hide_template_page_action() does: a code or
+                // theme-file set need never have been saved with a template_page,
+                // and an unguarded cast prints a warning straight into wp_head.
+                $template_page_id = isset($set['template_page']) ? (int)$set['template_page'] : 0;
+                if (!empty($set['hide_template_page']) && $template_page_id === $current_post_id) {
                     echo '<meta name="robots" content="noindex, nofollow">' . "\n";
                     break;
                 }
@@ -418,12 +535,34 @@ class Simplify_Pages_Generator_Public {
         return $description;
     }
 
-    private function get_seo_meta_data($template_id) {
+    /**
+     * @param \WP_Post|null $template_post Resolved template post, real or synthetic.
+     * @param array         $set           The set being served.
+     * @return array{title:string,description:string}
+     */
+    private function get_seo_meta_data($template_post, array $set) {
         $seo_data = ['title' => '', 'description' => ''];
-        if (defined('WPSEO_VERSION')) { $yoast_title = get_post_meta($template_id, '_yoast_wpseo_title', true); $seo_data['title'] = $yoast_title; $seo_data['description'] = (string)get_post_meta($template_id, '_yoast_wpseo_metadesc', true); }
-        elseif (defined('RANK_MATH_VERSION')) { $rank_math_options = get_post_meta($template_id, 'rank_math_seo_score', true); $seo_data['title'] = (string)get_post_meta($template_id, 'rank_math_title', true); $seo_data['description'] = (string)get_post_meta($template_id, 'rank_math_description', true); }
+        if (!$template_post) { return $seo_data; }
+
+        // A synthetic post has no row in wp_posts, so every get_post_meta()
+        // below would miss and the page would ship with empty SEO tags. Its
+        // metadata lives on the set instead.
+        if (SPG_Template_Renderer::uses_synthetic_post($set)) {
+            $seo_data['title']       = (string) $template_post->post_title;
+            $seo_data['description'] = (string) $template_post->post_excerpt;
+            return $seo_data;
+        }
+
+        $template_id = $template_post->ID;
+        // Every branch casts to string: replace_seo_variables() runs str_replace()
+        // on the title, which silently returns an array instead of a string if
+        // the stored meta ever is one, and that array then flows into
+        // pre_get_document_title and Yoast's presentation object.
+        if (defined('WPSEO_VERSION')) { $seo_data['title'] = (string)get_post_meta($template_id, '_yoast_wpseo_title', true); $seo_data['description'] = (string)get_post_meta($template_id, '_yoast_wpseo_metadesc', true); }
+        elseif (defined('RANK_MATH_VERSION')) { $seo_data['title'] = (string)get_post_meta($template_id, 'rank_math_title', true); $seo_data['description'] = (string)get_post_meta($template_id, 'rank_math_description', true); }
         elseif (defined('AIOSEO_VERSION')) { $aioseo_post_data = get_post_meta($template_id, '_aioseo_meta', true); $aioseo_meta = $aioseo_post_data ? json_decode($aioseo_post_data, true) : []; $seo_data['title'] = !empty($aioseo_meta['title']) ? (string)$aioseo_meta['title'] : (string)get_the_title($template_id); $seo_data['description'] = isset($aioseo_meta['description']) ? (string)$aioseo_meta['description'] : ''; }
-        else { $template_post = get_post($template_id); if ($template_post) { $seo_data['title'] = $template_post->post_title; $seo_data['description'] = $template_post->post_excerpt; } }
+        else { $seo_data['title'] = $template_post->post_title; $seo_data['description'] = $template_post->post_excerpt; }
+
         return $seo_data;
     }
 
@@ -524,6 +663,52 @@ class Simplify_Pages_Generator_Public {
      * @param array|null $row Raw data row (column-name keys, no spg_ prefix).
      * @return string
      */
+    /**
+     * What a template is allowed to do.
+     *
+     * Twig is not a placeholder substituter, it is a language, and this plugin
+     * feeds it strings that are not fully trusted:
+     *
+     * - A theme fragment ECHOES row values, and its output is then Twig-rendered.
+     *   So a spreadsheet cell becomes template source. Whoever can edit the
+     *   Google Sheet need not be a WordPress user at all.
+     * - replace_seo_variables() splices the row-derived post title into a meta
+     *   string via %%title%% and renders the result.
+     * - code_template is admin-authored, but on multisite an administrator has
+     *   neither unfiltered_html nor file editing, so arbitrary code there is a
+     *   privilege escalation.
+     *
+     * Unsandboxed, "{{ [spg_c]|map(spg_f)|join }}" with columns c=id and f=system
+     * executes system('id') on the server: Twig accepts a plain string where a
+     * callable is expected. Verified against the vendored Twig 3.6.0.
+     *
+     * The allowlist below covers what a page template legitimately needs.
+     * Anything else raises a SecurityError, which render_with_data() already
+     * catches and degrades to plain placeholder replacement, so a blocked
+     * expression costs an expression rather than the page.
+     *
+     * @return SecurityPolicy
+     */
+    private static function build_security_policy() {
+        return new SecurityPolicy(
+            // Tags
+            array('if', 'for', 'set', 'verbatim', 'apply'),
+            // Filters
+            array(
+                'escape', 'e', 'raw', 'upper', 'lower', 'title', 'capitalize',
+                'trim', 'striptags', 'nl2br', 'length', 'join', 'split',
+                'default', 'number_format', 'date', 'abs', 'round', 'replace',
+                'slice', 'first', 'last', 'keys', 'sort', 'reverse', 'url_encode',
+            ),
+            // Methods on objects: none. Rows are scalars.
+            array(),
+            // Properties on objects: none.
+            array(),
+            // Functions
+            array('range', 'max', 'min', 'random', 'date')
+        );
+    }
+
     private function render_with_data($template_string, $row) {
         $template_string = (string) $template_string;
         if ($template_string === '' || (strpos($template_string, '{{') === false && strpos($template_string, '{%') === false)) {
@@ -545,6 +730,7 @@ class Simplify_Pages_Generator_Public {
             if (self::$twig_loader === null) {
                 self::$twig_loader = new ArrayLoader();
                 self::$twig_env = new Environment(self::$twig_loader);
+                self::$twig_env->addExtension(new SandboxExtension(self::build_security_policy(), true));
             }
             self::$twig_loader->setTemplate('spg_tpl', $template_string);
             return self::$twig_env->render('spg_tpl', $twig_data);
@@ -616,11 +802,15 @@ class Simplify_Pages_Generator_Public {
         // Derive lastmod from the template page rather than the current time:
         // a clock-based value changes on every request and tells crawlers
         // nothing about whether the page actually changed.
-        $template_post = !empty($set['template_page']) ? get_post((int) $set['template_page']) : null;
+        // Resolve through the renderer rather than get_post(), so this shares one
+        // definition of "the template post for a set" with the request path. A
+        // set with no page yields a synthetic post whose post_modified_gmt the
+        // renderer has already converted from the set's site-local last_updated.
+        $template_post  = $this->renderer()->resolve_template_post($set);
         $lastmod_source = ($template_post && !empty($template_post->post_modified_gmt) && $template_post->post_modified_gmt !== '0000-00-00 00:00:00')
             ? strtotime($template_post->post_modified_gmt . ' UTC')
             : time();
-        $lastmod = gmdate('c', $lastmod_source);
+        $lastmod = gmdate('c', $lastmod_source ?: time());
 
         foreach ($data as $row) {
             $url = $this->build_url_from_format($set['url_format'], $row, $set);

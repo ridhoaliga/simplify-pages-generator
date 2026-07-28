@@ -6,6 +6,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 use SimplifyPagesGenerator\Includes\Simplify_Pages_Generator_Data_Handler;
+use SimplifyPagesGenerator\Includes\Template\SPG_Code_Template_Sanitizer;
+use SimplifyPagesGenerator\Includes\Template\SPG_Template_Renderer;
 
 /**
  * The admin-specific functionality of the plugin.
@@ -47,11 +49,24 @@ class Simplify_Pages_Generator_Admin {
         if ($hook !== 'toplevel_page_spg-main' && $hook !== 'spg_page_spg-add-new') {
             return;
         }
+
         wp_enqueue_media(); // Enqueue WordPress media scripts
 
         // Enqueue Select2
         wp_enqueue_style('select2', 'https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css', array(), '4.1.0-rc.0');
         wp_enqueue_script('select2', 'https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js', array('jquery'), '4.1.0-rc.0', true);
+
+        // CodeMirror for the template editor. wp_enqueue_code_editor() returns
+        // false when the user has disabled syntax highlighting in their
+        // profile, in which case the field stays a plain textarea.
+        $editor_settings = wp_enqueue_code_editor(array('type' => 'text/html'));
+        if (false !== $editor_settings) {
+            wp_add_inline_script(
+                'code-editor',
+                sprintf('window.spgCodeEditorSettings = %s;', wp_json_encode($editor_settings)),
+                'after'
+            );
+        }
     }
 
     public function add_admin_menu() {
@@ -109,6 +124,9 @@ class Simplify_Pages_Generator_Admin {
         add_action('wp_ajax_spg_get_all_generated_urls', array($this, 'ajax_get_all_generated_urls'));
         add_action('wp_ajax_spg_fetch_now', array($this, 'ajax_fetch_now'));
         add_action('wp_ajax_spg_get_posts_for_entity_type', array($this, 'ajax_get_posts_for_entity_type'));
+
+        add_action('admin_notices', array($this, 'render_admin_notices'));
+
     }
 
     public function ajax_get_posts_for_entity_type() {
@@ -311,6 +329,11 @@ class Simplify_Pages_Generator_Admin {
             'gsheet_url'               => isset($_POST['gsheet_url']) ? esc_url_raw(wp_unslash($_POST['gsheet_url'])) : '',
             'entity_type'              => isset($_POST['entity_type']) ? sanitize_text_field(wp_unslash($_POST['entity_type'])) : 'page',
             'template_page'            => isset($_POST['template_page']) ? intval($_POST['template_page']) : 0,
+            'template_source'          => $this->sanitize_template_source($_POST),
+            'code_template'            => isset($_POST['code_template']) ? (new SPG_Code_Template_Sanitizer())->sanitize(wp_unslash($_POST['code_template'])) : '',
+            'theme_template_file'      => isset($_POST['theme_template_file']) ? sanitize_text_field(wp_unslash($_POST['theme_template_file'])) : '',
+            'virtual_title'            => isset($_POST['virtual_title']) ? sanitize_text_field(wp_unslash($_POST['virtual_title'])) : '',
+            'virtual_excerpt'          => isset($_POST['virtual_excerpt']) ? sanitize_textarea_field(wp_unslash($_POST['virtual_excerpt'])) : '',
             'url_format'               => isset($_POST['url_format']) ? sanitize_text_field(trim(wp_unslash($_POST['url_format']))) : '',
             'sitemap_filename'         => isset($_POST['sitemap_filename']) ? sanitize_title(trim(wp_unslash($_POST['sitemap_filename']))) : '',
             'sitemap_frequency'        => isset($_POST['sitemap_frequency']) ? sanitize_text_field(wp_unslash($_POST['sitemap_frequency'])) : 'daily',
@@ -334,7 +357,9 @@ class Simplify_Pages_Generator_Admin {
 
         // Assign the fully sanitized data to the main settings array
         $settings[$set_id] = $sanitized_set_data;
-        
+
+        $this->store_validation_notices($sanitized_set_data);
+
         // Save the entire settings array back to the database
         update_option('spg_settings', $settings);
 
@@ -382,6 +407,85 @@ class Simplify_Pages_Generator_Admin {
     public function sanitize_settings($input) {
         // This is a fallback, main sanitization is in save_settings
         return $input;
+    }
+
+    /**
+     * Only ever store a source the renderer recognises; anything else would
+     * silently fall back to Elementor at render time.
+     *
+     * @param array $post_data
+     * @return string
+     */
+    private function sanitize_template_source($post_data) {
+        $allowed = array(
+            SPG_Template_Renderer::SOURCE_ELEMENTOR,
+            SPG_Template_Renderer::SOURCE_CODE,
+            SPG_Template_Renderer::SOURCE_THEME_FILE,
+        );
+        $value = isset($post_data['template_source'])
+            ? sanitize_text_field(wp_unslash($post_data['template_source']))
+            : SPG_Template_Renderer::SOURCE_ELEMENTOR;
+
+        return in_array($value, $allowed, true) ? $value : SPG_Template_Renderer::SOURCE_ELEMENTOR;
+    }
+
+    /**
+     * Queue admin notices for a set that saved but cannot render.
+     *
+     * The set is stored either way so the user does not lose their work; the
+     * front end simply skips it until the problem is fixed.
+     *
+     * @param array $set
+     */
+    private function store_validation_notices($set) {
+        $notices = array();
+        $source  = SPG_Template_Renderer::get_source($set);
+
+        if (SPG_Template_Renderer::SOURCE_CODE === $source && '' === trim((string) $set['code_template'])) {
+            $notices[] = __('Template Source is set to Code Editor but the template is empty. This set will not serve any pages until you add markup.', 'simplify-pages-generator');
+        }
+
+        if (SPG_Template_Renderer::SOURCE_THEME_FILE === $source) {
+            $scanner = new \SimplifyPagesGenerator\Includes\Template\SPG_Theme_Template_Scanner();
+            if (false === $scanner->resolve($set['theme_template_file'])) {
+                $notices[] = __('The selected theme template file could not be found. This set will not serve any pages until you choose an existing file.', 'simplify-pages-generator');
+            }
+        }
+
+        if (SPG_Template_Renderer::uses_synthetic_post($set) && '' === trim((string) $set['virtual_title'])) {
+            $notices[] = __('Page Title is required when no Template Page is selected, otherwise generated pages would have an empty title.', 'simplify-pages-generator');
+        }
+
+        if (SPG_Template_Renderer::SOURCE_CODE === $source) {
+            $unsafe = (new SPG_Code_Template_Sanitizer())->find_unsafe_tokens($set['code_template']);
+            if (!empty($unsafe)) {
+                $notices[] = sprintf(
+                    /* translators: %s: comma-separated list of template tokens */
+                    __('These placeholders are not SPG columns and Twig will render them as empty text: %s. Wrap them in {%% verbatim %%} if they belong to another framework.', 'simplify-pages-generator'),
+                    implode(', ', array_slice($unsafe, 0, 5))
+                );
+            }
+        }
+
+        if (!empty($notices)) {
+            set_transient('spg_admin_notices_' . get_current_user_id(), $notices, 60);
+        }
+    }
+
+    /**
+     * Render and clear any notices queued by the last save.
+     */
+    public function render_admin_notices() {
+        $key     = 'spg_admin_notices_' . get_current_user_id();
+        $notices = get_transient($key);
+        if (empty($notices) || !is_array($notices)) {
+            return;
+        }
+        delete_transient($key);
+
+        foreach ($notices as $notice) {
+            printf('<div class="notice notice-warning is-dismissible"><p>%s</p></div>', esc_html($notice));
+        }
     }
 
     /**

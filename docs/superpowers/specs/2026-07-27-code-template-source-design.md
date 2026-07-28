@@ -31,6 +31,7 @@ That fallback means non-Elementor templates already render. What is missing is a
 | 1 | Both an admin code editor **and** a theme file | Editor suits quick work from wp-admin; theme file suits version control |
 | 2 | Explicit `Template Source` dropdown per set | Consistent with the existing `Source Type` dropdown; no implicit override magic to debug |
 | 3 | Editor content is HTML + Twig + shortcode, **never PHP** | Storing executable PHP in `wp_options` turns any settings-write flaw into RCE; PHP needs are served by the theme-file option, which is already trusted code |
+| 3b | Twig runs inside a `SandboxExtension` allowlist | Added at final review. Decision 3 stripped PHP but left Twig itself, which is a language, not a substituter — see "Template injection" below |
 | 4 | Rendered body sits inside the theme layout | Reuses `the_content`, SEO, sitemap, search and the `[spg]` shortcode unchanged |
 | 5 | `template_page` becomes optional for non-Elementor sources | Delivers "no page builder" properly, while keeping the existing metadata path free for sets that already have a page |
 | 6 | Theme file is a **body fragment**, not a full page template | Confines Twig to the author's own markup — see "The `{{ }}` hazard" |
@@ -196,6 +197,8 @@ This is precisely why decision 6 keeps the fragment scoped to the body. Were Twi
 
 The file is a fragment: no `get_header()`, no `get_footer()`, no `wp_redirect()`, no `exit`. Loop functions such as `the_post()` should be avoided because the include happens on the `wp` hook, before the loop runs.
 
+Two further rules come from the fragment being `include`d rather than `include_once`d, so that the same file can legitimately render more than once in a request. Wrap any top-level `function` or `class` declaration in `function_exists()` / `class_exists()`, or a second render hits an uncatchable `Cannot redeclare` fatal. And leave the output buffer as you found it: a stray `ob_start()` or an extra `ob_end_clean()` is contained by the renderer, but a buffer PHP cannot remove costs the fragment its entire body.
+
 That timing is an advantage elsewhere: `wp` fires before `wp_head()`, so `wp_enqueue_style()` and `wp_enqueue_script()` called from inside the fragment work normally. Per-template assets can be loaded by the template itself.
 
 ## Error handling
@@ -208,11 +211,34 @@ That timing is an advantage elsewhere: `wp` fires before `wp_head()`, so `wp_enq
 | `template_page` and `virtual_title` both empty | Blocked at save time, since `virtual_title` is required once `template_page` is empty. Should a legacy row reach render anyway, the title falls back to `set_name`, so an empty `<title>` is never produced |
 | Fragment throws `Throwable` | Caught; body becomes empty and the page survives |
 
-A PHP **parse error** in a theme file cannot be caught and will still take the page down. That is inherent to PHP and identical to any other theme file; it is stated here so it is not mistaken for an oversight.
+**Correction (2026-07-28, found during implementation):** an earlier version of this section claimed a PHP parse error in a theme file cannot be caught and would take the page down. That is wrong. Since PHP 7, a syntax error in a file reached via `include` arrives as a catchable `ParseError`, so the existing `catch ( \Throwable )` contains it and a broken fragment costs only its own body. Verified by execution.
+
+Two failure modes genuinely are uncatchable and do take the request down: memory exhaustion, and `Cannot redeclare` when a fragment declaring a top-level function or class is included twice in one request. The fragment contract therefore asks authors to guard declarations with `function_exists()` / `class_exists()`, which is already normal practice in theme files.
+
+A third hazard has no catch at all: a fragment that opens an output buffer PHP refuses to remove — zlib output compression, or a handler registered without `PHP_OUTPUT_HANDLER_REMOVABLE`. `ob_end_flush()` returns `false` without popping it, so the renderer's unwind loop stops rather than spinning until `max_execution_time`, and returns an empty body.
 
 ### Compatibility edge case worth locking down
 
 `hide_template_page_action()` and `add_noindex_to_template_page()` compare `get_the_ID()` against `(int) $set['template_page']`. With `template_page` empty that cast yields `0`, while `get_the_ID()` returns `false` or a positive integer, and `false === 0` is false in PHP. No false match occurs — but this is exactly the kind of assumption that should be pinned by a test rather than trusted.
+
+## Template injection
+
+**Added 2026-07-28 at final review, after the rest of the branch was built and reviewed task by task.**
+
+Decision 3 stripped PHP tags from stored templates, reasoning that executable code in `wp_options` turns any settings-write flaw into RCE. That reasoning was right and the measure was insufficient: it removed PHP but left Twig, and Twig is a language.
+
+The `theme_file` source made this reachable from data rather than from an administrator. A fragment echoes row values, its output becomes `post_content`, and `filter_the_content()` then Twig-renders `post_content`. So a spreadsheet cell becomes template source on the second pass. Escaping does not help — `esc_html()` encodes `<` and quotes, but `{` and `}` are ordinary characters.
+
+Verified against the vendored Twig 3.6.0: a row of `name = {{ [spg_c]|map(spg_f)|join }}`, `c = id`, `f = system` executed `system('id')` and returned the server's uid to the visitor. Twig accepts a plain string where a callable is expected. Whoever can edit the Google Sheet need not be a WordPress user at all.
+
+Two smaller faces of the same engine:
+
+- `code_template` is administrator-authored, but on multisite an administrator has neither `unfiltered_html` nor file editing, so arbitrary execution there is a privilege escalation.
+- `replace_seo_variables()` splices the row-derived post title into a meta string via `%%title%%` — Yoast's own default syntax — and renders the result. This one predates the branch and affects Elementor sets.
+
+**Resolution.** `render_with_data()` adds a `SandboxExtension` with an allowlist covering what a page template legitimately needs: tags `if`, `for`, `set`, `verbatim`, `apply`; display filters such as `upper`, `default`, `date`, `number_format`, `join`; functions `range`, `max`, `min`, `random`, `date`; and no object methods or properties, since rows are scalars. Anything else raises a `SecurityError`, which the existing `catch ( \Throwable )` already degrades to plain placeholder replacement — so a blocked expression costs an expression, not the page.
+
+One sandbox on the shared environment closes all three faces at once, including the pre-existing SEO one. `tests/TwigSandboxTest.php` pins both halves: the payloads must not execute, and ordinary templating must keep working. Those tests fail with the sandbox removed.
 
 ## Testing
 

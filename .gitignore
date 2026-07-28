@@ -20,3 +20,8 @@ languages/*.mo
 # fatal require() at plugin load. Composer manifests are kept alongside them
 # (composer.json + includes/twig/composer.lock) so the tree can still be
 # rebuilt reproducibly if you later add a release build step.
+
+# Dev tooling deps (runtime vendor/ is intentionally committed, this is not)
+tools/phpunit/vendor/
+tools/phpunit/composer.lock
+.phpunit.cache/

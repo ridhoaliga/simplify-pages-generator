@@ -37,7 +37,11 @@ define( 'SPG_PLUGIN_PATH', plugin_dir_path( __FILE__ ) );
 define( 'SPG_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 define( 'SPG_PLUGIN_BASENAME', plugin_basename( __FILE__ ) );
 
-
+/**
+ * Global template helpers for theme fragments. Plain functions, so they are
+ * required rather than autoloaded.
+ */
+require_once plugin_dir_path( __FILE__ ) . 'includes/template-functions.php';
 
 
 /**
