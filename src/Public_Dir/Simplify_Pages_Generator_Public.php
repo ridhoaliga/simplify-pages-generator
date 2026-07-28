@@ -195,7 +195,7 @@ class Simplify_Pages_Generator_Public {
                 $this->virtual_template_post = $template_post;
                 $this->virtual_set = $set;
                 $this->virtual_set_id = $set_id;
-                $this->virtual_seo_data = $this->get_seo_meta_data($this->virtual_template_page_id);
+                $this->virtual_seo_data = $this->get_seo_meta_data($template_post, $set);
             }
             return;
         }
@@ -490,12 +490,30 @@ class Simplify_Pages_Generator_Public {
         return $description;
     }
 
-    private function get_seo_meta_data($template_id) {
+    /**
+     * @param \WP_Post|null $template_post Resolved template post, real or synthetic.
+     * @param array         $set           The set being served.
+     * @return array{title:string,description:string}
+     */
+    private function get_seo_meta_data($template_post, array $set) {
         $seo_data = ['title' => '', 'description' => ''];
+        if (!$template_post) { return $seo_data; }
+
+        // A synthetic post has no row in wp_posts, so every get_post_meta()
+        // below would miss and the page would ship with empty SEO tags. Its
+        // metadata lives on the set instead.
+        if (SPG_Template_Renderer::uses_synthetic_post($set)) {
+            $seo_data['title']       = (string) $template_post->post_title;
+            $seo_data['description'] = (string) $template_post->post_excerpt;
+            return $seo_data;
+        }
+
+        $template_id = $template_post->ID;
         if (defined('WPSEO_VERSION')) { $yoast_title = get_post_meta($template_id, '_yoast_wpseo_title', true); $seo_data['title'] = $yoast_title; $seo_data['description'] = (string)get_post_meta($template_id, '_yoast_wpseo_metadesc', true); }
-        elseif (defined('RANK_MATH_VERSION')) { $rank_math_options = get_post_meta($template_id, 'rank_math_seo_score', true); $seo_data['title'] = (string)get_post_meta($template_id, 'rank_math_title', true); $seo_data['description'] = (string)get_post_meta($template_id, 'rank_math_description', true); }
+        elseif (defined('RANK_MATH_VERSION')) { $seo_data['title'] = (string)get_post_meta($template_id, 'rank_math_title', true); $seo_data['description'] = (string)get_post_meta($template_id, 'rank_math_description', true); }
         elseif (defined('AIOSEO_VERSION')) { $aioseo_post_data = get_post_meta($template_id, '_aioseo_meta', true); $aioseo_meta = $aioseo_post_data ? json_decode($aioseo_post_data, true) : []; $seo_data['title'] = !empty($aioseo_meta['title']) ? (string)$aioseo_meta['title'] : (string)get_the_title($template_id); $seo_data['description'] = isset($aioseo_meta['description']) ? (string)$aioseo_meta['description'] : ''; }
-        else { $template_post = get_post($template_id); if ($template_post) { $seo_data['title'] = $template_post->post_title; $seo_data['description'] = $template_post->post_excerpt; } }
+        else { $seo_data['title'] = $template_post->post_title; $seo_data['description'] = $template_post->post_excerpt; }
+
         return $seo_data;
     }
 
