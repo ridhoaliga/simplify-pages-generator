@@ -2,6 +2,7 @@
 namespace SimplifyPagesGenerator\Public_Dir;
 
 use SimplifyPagesGenerator\Includes\Simplify_Pages_Generator_Data_Handler;
+use SimplifyPagesGenerator\Includes\Template\SPG_Template_Renderer;
 use Twig\Loader\ArrayLoader;
 use Twig\Environment;
 use Elementor\Plugin;
@@ -10,13 +11,10 @@ use WP_Post;
 class Simplify_Pages_Generator_Public {
 
     /**
-     * Fake ID for the in-memory virtual post. MUST be > 0: WP_Post::get_instance()
-     * rejects IDs <= 0 before consulting the object cache, so a negative ID makes
-     * get_post() return null for the virtual page and triggers "Attempt to read
-     * property post_type on null" in core (shortlink, SEO, admin bar, ...).
-     * Chosen far above any realistic real post ID so it never collides.
+     * Kept as an alias so existing references keep working; the renderer owns
+     * the value, since it also builds synthetic posts that must use it.
      */
-    const VIRTUAL_POST_ID = 2000000000;
+    const VIRTUAL_POST_ID = SPG_Template_Renderer::VIRTUAL_POST_ID;
 
     private $plugin_name;
     private $version;

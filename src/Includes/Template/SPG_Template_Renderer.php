@@ -20,6 +20,15 @@ class SPG_Template_Renderer {
     const SOURCE_CODE       = 'code';
     const SOURCE_THEME_FILE = 'theme_file';
 
+    /**
+     * Fake ID for the in-memory virtual post. MUST be > 0: WP_Post::get_instance()
+     * rejects IDs <= 0 before consulting the object cache, so a negative ID makes
+     * get_post() return null for the virtual page and triggers "Attempt to read
+     * property post_type on null" in core (shortlink, SEO, admin bar, ...).
+     * Chosen far above any realistic real post ID so it never collides.
+     */
+    const VIRTUAL_POST_ID = 2000000000;
+
     /** @var SPG_Theme_Template_Scanner */
     private $scanner;
 
@@ -281,8 +290,7 @@ class SPG_Template_Renderer {
 
         return new WP_Post(
             (object) array(
-                // Never queried; create_virtual_post() assigns the same constant.
-                'ID'                => 2000000000,
+                'ID'                => self::VIRTUAL_POST_ID,
                 'post_author'       => 0,
                 'post_date'         => $created,
                 'post_date_gmt'     => $created,
