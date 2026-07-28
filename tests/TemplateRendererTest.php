@@ -196,7 +196,13 @@ class TemplateRendererTest extends TestCase {
         $this->assertStringContainsString('<span class="post">Tmpl</span>', $body, '$spg_post must be in scope');
     }
 
-    public function test_theme_fragment_row_is_cleared_afterwards() {
+    public function test_theme_fragment_clears_its_explicit_row_slot() {
+        // Only the explicit slot is asserted here. spg_get_current_row() falls
+        // back to $wp_query->spg_virtual_page_data by design, so on a real
+        // request the same row stays reachable after the include - which is
+        // correct, not a leak. Clearing wp_query keeps this test honest about
+        // which of the two it actually checks.
+        unset($GLOBALS['wp_query']);
         SPG_Test_State::$located['fragment-ok.php'] = __DIR__ . '/fixtures/fragment-ok.php';
         $this->renderer()->render_body(
             ['template_source' => 'theme_file', 'theme_template_file' => 'fragment-ok.php'],
@@ -204,7 +210,24 @@ class TemplateRendererTest extends TestCase {
             ['city' => 'Jakarta'],
             1
         );
-        $this->assertSame('', spg_field('city'), 'Row must not leak past the include');
+        $this->assertSame('', spg_field('city'), 'The explicit row slot must be cleared');
+    }
+
+    public function test_query_data_still_backs_the_helpers_after_the_include() {
+        // The documented fallback: on a real request the row remains reachable
+        // through the query even once the explicit slot is cleared.
+        SPG_Test_State::$located['fragment-ok.php'] = __DIR__ . '/fixtures/fragment-ok.php';
+        $GLOBALS['wp_query'] = (object) ['spg_virtual_page_data' => ['city' => 'Jakarta']];
+
+        $this->renderer()->render_body(
+            ['template_source' => 'theme_file', 'theme_template_file' => 'fragment-ok.php'],
+            new WP_Post(['ID' => 1]),
+            ['city' => 'Jakarta'],
+            1
+        );
+
+        $this->assertSame('Jakarta', spg_field('city'), 'Query fallback must survive');
+        unset($GLOBALS['wp_query']);
     }
 
     public function test_throwing_fragment_yields_empty_body_and_discards_output() {

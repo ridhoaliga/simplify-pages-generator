@@ -217,6 +217,17 @@ class SPG_Template_Renderer {
             // "Cannot redeclare" fatal on the second pass, so the documented
             // contract asks authors to wrap declarations in function_exists() /
             // class_exists() - the rule theme authors already follow.
+            // A failed include is a warning, not a Throwable, so the catch below
+            // would not see it and the warning text would land inside our own
+            // buffer and ship to the visitor. resolve() checked the file exists,
+            // but it can vanish between then and now.
+            if ( ! is_readable( $file ) ) {
+                $this->log( 'theme template vanished before include: ' . $file );
+                $this->unwind_buffers( $level );
+
+                return '';
+            }
+
             include $file;
 
             return $this->unwind_buffers( $level );

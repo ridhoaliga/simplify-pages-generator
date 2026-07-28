@@ -23,6 +23,13 @@ class SPG_Code_Template_Sanitizer {
      * @return string
      */
     public function sanitize( $value ) {
+        // Guard the cast the way SPG_Template_Renderer::get_source() does: this
+        // reads $_POST, and "code_template[]=x" would otherwise emit an "Array
+        // to string conversion" warning and store the literal string "Array".
+        if ( ! is_scalar( $value ) ) {
+            return '';
+        }
+
         $value = str_ireplace( array( '<?php', '<?=', '?>' ), '', (string) $value );
 
         // Also drop a bare short open tag: PHP treats "<?" as an opener when

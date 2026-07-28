@@ -31,27 +31,52 @@ class ThemeTemplateScannerTest extends TestCase {
         $this->assertSame(['spg/product.php' => 'Product Layout'], $scanner->get_templates());
     }
 
-    public function test_results_are_cached_in_a_transient() {
+    public function test_the_scan_is_memoised_for_the_request() {
         $scanner = new FakeScanner();
         $scanner->files = ['a.php' => '/theme/a.php'];
         SPG_Test_State::$file_data['/theme/a.php'] = ['name' => 'A'];
+        $this->assertSame(['a.php' => 'A'], $scanner->get_templates());
 
-        $scanner->get_templates();
-        $this->assertSame(['a.php' => 'A'], get_transient('spg_theme_templates'));
+        // Changing the theme underneath must not be picked up by a second call:
+        // that is what memoised means.
+        $scanner->files = ['b.php' => '/theme/b.php'];
+        SPG_Test_State::$file_data['/theme/b.php'] = ['name' => 'B'];
+        $this->assertSame(['a.php' => 'A'], $scanner->get_templates());
     }
 
-    public function test_cached_value_is_returned_without_rescanning() {
-        set_transient('spg_theme_templates', ['cached.php' => 'Cached'], 60);
+    public function test_the_scan_is_not_persisted_between_requests() {
+        // A stored cache would hide a template file the developer just added,
+        // and the dropdown is the only consumer, so nothing is written.
         $scanner = new FakeScanner();
-        $scanner->files = ['other.php' => '/theme/other.php'];
+        $scanner->files = ['a.php' => '/theme/a.php'];
+        SPG_Test_State::$file_data['/theme/a.php'] = ['name' => 'A'];
+        $scanner->get_templates();
 
-        $this->assertSame(['cached.php' => 'Cached'], $scanner->get_templates());
+        $this->assertSame([], SPG_Test_State::$transients, 'Nothing may be persisted');
     }
 
-    public function test_flush_cache_removes_the_transient() {
-        set_transient('spg_theme_templates', ['a.php' => 'A'], 60);
-        (new FakeScanner())->flush_cache();
-        $this->assertFalse(get_transient('spg_theme_templates'));
+    public function test_flush_cache_forces_a_rescan() {
+        $scanner = new FakeScanner();
+        $scanner->files = ['a.php' => '/theme/a.php'];
+        SPG_Test_State::$file_data['/theme/a.php'] = ['name' => 'A'];
+        $scanner->get_templates();
+
+        $scanner->files = ['b.php' => '/theme/b.php'];
+        SPG_Test_State::$file_data['/theme/b.php'] = ['name' => 'B'];
+        $scanner->flush_cache();
+
+        $this->assertSame(['b.php' => 'B'], $scanner->get_templates());
+    }
+
+    public function test_flush_cache_also_clears_the_resolve_memo() {
+        $scanner = new FakeScanner();
+        SPG_Test_State::$located['a.php'] = '/theme/a.php';
+        $this->assertSame('/theme/a.php', $scanner->resolve('a.php'));
+
+        unset(SPG_Test_State::$located['a.php']);
+        $scanner->flush_cache();
+
+        $this->assertFalse($scanner->resolve('a.php'), 'The resolve memo must be dropped too');
     }
 
     public function test_resolve_returns_located_path() {

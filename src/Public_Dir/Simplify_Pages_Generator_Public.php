@@ -293,6 +293,12 @@ class Simplify_Pages_Generator_Public {
                 // purely to strip the <p> wrapping wpautop adds around
                 // block-level shortcodes, so out of order it silently does
                 // nothing. Re-append it to put the pair back in sequence.
+                //
+                // This repairs the pair but not the whole bucket: prepend_attachment
+                // and wp_replace_insecure_home_url stay ahead of wpautop for the
+                // rest of the request, where core had them after. Neither depends
+                // on wpautop having run, so the trade is deliberate - rebuilding
+                // core's exact chain would mean re-registering filters we do not own.
                 if (remove_filter('the_content', 'shortcode_unautop')) {
                     add_filter('the_content', 'shortcode_unautop');
                 }
@@ -397,9 +403,11 @@ class Simplify_Pages_Generator_Public {
             $data = $data_handler->get_source_data_for_set($set, $set_id);
             if (empty($data)) continue;
 
-            // The virtual post's content is the template's content verbatim, so
-            // whether it matches is the same for every row of this set.
-            $content_matches = stripos((string) $template_post->post_content, $search_term) !== false;
+            // Match against what this set actually renders, which is no longer
+            // always the template post's content. Whichever body applies, it is
+            // the same for every row of the set, so test it once.
+            $searchable = $this->searchable_body_for_set($set, $template_post);
+            $content_matches = '' !== $searchable && stripos($searchable, $search_term) !== false;
 
             foreach ($data as $row) {
                 if (count($virtual_posts_to_add) >= $max_results) break;
@@ -419,6 +427,37 @@ class Simplify_Pages_Generator_Public {
         return array_values($posts);
     }
 
+    /**
+     * The text a set's generated pages can honestly be matched against.
+     *
+     * Before the new sources this was always the template post's content. It no
+     * longer is:
+     *
+     * - A code set stores its body in the settings. A code set that still has a
+     *   leftover template_page would otherwise be matched against that unrelated
+     *   Elementor page, injecting results that do not contain the term.
+     * - A theme fragment's body is only known by executing PHP once per row,
+     *   which a search query must not do, so those sets match on title alone.
+     * - A synthetic template post has no content at all.
+     *
+     * @param array         $set
+     * @param \WP_Post|null $template_post
+     * @return string Empty when the body cannot be known without rendering.
+     */
+    private function searchable_body_for_set(array $set, $template_post) {
+        switch (SPG_Template_Renderer::get_source($set)) {
+            case SPG_Template_Renderer::SOURCE_CODE:
+                return (string) (isset($set['code_template']) ? $set['code_template'] : '');
+
+            case SPG_Template_Renderer::SOURCE_THEME_FILE:
+                return '';
+
+            case SPG_Template_Renderer::SOURCE_ELEMENTOR:
+            default:
+                return $template_post ? (string) $template_post->post_content : '';
+        }
+    }
+
     public function register_virtual_post_type() {
         register_post_type('spg_virtual_page', ['public' => false, 'publicly_queryable' => true, 'show_ui' => false, 'show_in_menu' => false, 'query_var' => false, 'rewrite' => false, 'capability_type' => 'page', 'has_archive' => false, 'hierarchical' => false, 'supports' => ['title', 'editor', 'author', 'excerpt'], 'show_in_nav_menus' => false, 'show_in_admin_bar' => false, 'exclude_from_search' => true, 'label' => 'Virtual Page']);
     }
@@ -436,7 +475,11 @@ class Simplify_Pages_Generator_Public {
             $current_post_id = get_the_ID();
             $all_settings = get_option('spg_settings', array());
             foreach ($all_settings as $set) {
-                if (!empty($set['hide_template_page']) && (int)$set['template_page'] === $current_post_id) {
+                // Guard the key like hide_template_page_action() does: a code or
+                // theme-file set need never have been saved with a template_page,
+                // and an unguarded cast prints a warning straight into wp_head.
+                $template_page_id = isset($set['template_page']) ? (int)$set['template_page'] : 0;
+                if (!empty($set['hide_template_page']) && $template_page_id === $current_post_id) {
                     echo '<meta name="robots" content="noindex, nofollow">' . "\n";
                     break;
                 }

@@ -11,7 +11,6 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 class SPG_Theme_Template_Scanner {
 
-    const CACHE_KEY = 'spg_theme_templates';
     const HEADER    = 'SPG Template';
 
     /**
@@ -22,12 +21,18 @@ class SPG_Theme_Template_Scanner {
     private $resolved = array();
 
     /**
+     * Per-request memo for get_templates().
+     *
+     * @var array<string,string>|null
+     */
+    private $templates = null;
+
+    /**
      * @return array<string,string> Theme-relative path => friendly name.
      */
     public function get_templates() {
-        $cached = get_transient( self::CACHE_KEY );
-        if ( is_array( $cached ) ) {
-            return $cached;
+        if ( null !== $this->templates ) {
+            return $this->templates;
         }
 
         $templates = array();
@@ -39,13 +44,23 @@ class SPG_Theme_Template_Scanner {
         }
         asort( $templates );
 
-        set_transient( self::CACHE_KEY, $templates, DAY_IN_SECONDS );
+        $this->templates = $templates;
 
         return $templates;
     }
 
+    /**
+     * Forget both memos, forcing the next call to look at the filesystem again.
+     *
+     * Nothing is persisted between requests. The only consumer of the scan is
+     * the theme file dropdown on the SPG admin screens, so a stored cache would
+     * buy almost nothing while hiding a template file a developer had just
+     * added; the per-request memos already absorb repeat calls within a render.
+     * That also means there is no cross-request invalidation to arrange.
+     */
     public function flush_cache() {
-        delete_transient( self::CACHE_KEY );
+        $this->templates = null;
+        $this->resolved  = array();
     }
 
     /**
