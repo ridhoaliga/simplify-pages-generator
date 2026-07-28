@@ -293,7 +293,11 @@ class SPG_Template_Renderer {
                 'ID'                => self::VIRTUAL_POST_ID,
                 'post_author'       => 0,
                 'post_date'         => $created,
-                'post_date_gmt'     => $created,
+                // The set stores these with current_time('mysql'), i.e. site
+                // local. The _gmt fields must really be GMT, or every consumer
+                // (feeds, SEO plugins, sitemap lastmod) drifts by the site's
+                // whole UTC offset.
+                'post_date_gmt'     => get_gmt_from_date( $created ),
                 'post_content'      => '',
                 'post_title'        => $title,
                 'post_excerpt'      => (string) ( isset( $set['virtual_excerpt'] ) ? $set['virtual_excerpt'] : '' ),
@@ -302,7 +306,7 @@ class SPG_Template_Renderer {
                 'ping_status'       => 'closed',
                 'post_name'         => '',
                 'post_modified'     => $modified,
-                'post_modified_gmt' => $modified,
+                'post_modified_gmt' => get_gmt_from_date( $modified ),
                 'post_parent'       => 0,
                 'guid'              => '',
                 'menu_order'        => 0,

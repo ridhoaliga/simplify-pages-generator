@@ -130,7 +130,12 @@ class TemplateRendererTest extends TestCase {
         $this->assertSame('spg_virtual_page', $post->post_type);
         $this->assertSame('publish', $post->post_status);
         $this->assertSame('2026-01-01 00:00:00', $post->post_date);
-        $this->assertSame('2026-02-02 00:00:00', $post->post_modified_gmt);
+        $this->assertSame('2026-02-02 00:00:00', $post->post_modified);
+
+        // The set stores site-local times, so the _gmt fields must be shifted.
+        // The bootstrap pins the stub site to Asia/Jakarta (UTC+7).
+        $this->assertSame('2025-12-31 17:00:00', $post->post_date_gmt);
+        $this->assertSame('2026-02-01 17:00:00', $post->post_modified_gmt);
     }
 
     public function test_synthetic_title_falls_back_to_set_name() {

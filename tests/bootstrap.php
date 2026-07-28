@@ -71,6 +71,18 @@ function get_file_data($file, $headers, $context = '') {
     return array_map(static fn() => '', $headers);
 }
 function current_time($type = 'mysql') { return '2026-07-27 10:00:00'; }
+/**
+ * Real WP parses in the site's timezone and converts to UTC. The stub pins the
+ * site to Asia/Jakarta (UTC+7) so tests can prove a conversion really happened
+ * rather than passing on an identity function.
+ */
+function get_gmt_from_date($date_string, $format = 'Y-m-d H:i:s') {
+    $datetime = date_create($date_string, new DateTimeZone('Asia/Jakarta'));
+    if (false === $datetime) {
+        return gmdate($format, 0);
+    }
+    return $datetime->setTimezone(new DateTimeZone('UTC'))->format($format);
+}
 function esc_html($text) { return htmlspecialchars((string) $text, ENT_QUOTES, 'UTF-8'); }
 function esc_attr($text) { return htmlspecialchars((string) $text, ENT_QUOTES, 'UTF-8'); }
 function esc_url($url) { return (string) $url; }

@@ -717,7 +717,12 @@ class Simplify_Pages_Generator_Public {
         } elseif (!empty($set['last_updated'])) {
             // Synthetic template posts have no wp_posts row; the set's own
             // last_updated is the closest honest signal of change.
-            $lastmod_source = strtotime($set['last_updated']);
+            //
+            // It is written with current_time('mysql'), which is site-LOCAL,
+            // while WordPress forces PHP's default timezone to UTC. Passing it
+            // to a bare strtotime() would read a local string as UTC and drift
+            // <lastmod> by the site's whole offset.
+            $lastmod_source = strtotime(get_gmt_from_date($set['last_updated']) . ' UTC');
         } else {
             $lastmod_source = time();
         }
