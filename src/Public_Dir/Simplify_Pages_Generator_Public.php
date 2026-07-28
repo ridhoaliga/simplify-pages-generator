@@ -5,7 +5,8 @@ use SimplifyPagesGenerator\Includes\Simplify_Pages_Generator_Data_Handler;
 use SimplifyPagesGenerator\Includes\Template\SPG_Template_Renderer;
 use Twig\Loader\ArrayLoader;
 use Twig\Environment;
-use Elementor\Plugin;
+use Twig\Extension\SandboxExtension;
+use Twig\Sandbox\SecurityPolicy;
 use WP_Post;
 
 class Simplify_Pages_Generator_Public {
@@ -619,6 +620,52 @@ class Simplify_Pages_Generator_Public {
      * @param array|null $row Raw data row (column-name keys, no spg_ prefix).
      * @return string
      */
+    /**
+     * What a template is allowed to do.
+     *
+     * Twig is not a placeholder substituter, it is a language, and this plugin
+     * feeds it strings that are not fully trusted:
+     *
+     * - A theme fragment ECHOES row values, and its output is then Twig-rendered.
+     *   So a spreadsheet cell becomes template source. Whoever can edit the
+     *   Google Sheet need not be a WordPress user at all.
+     * - replace_seo_variables() splices the row-derived post title into a meta
+     *   string via %%title%% and renders the result.
+     * - code_template is admin-authored, but on multisite an administrator has
+     *   neither unfiltered_html nor file editing, so arbitrary code there is a
+     *   privilege escalation.
+     *
+     * Unsandboxed, "{{ [spg_c]|map(spg_f)|join }}" with columns c=id and f=system
+     * executes system('id') on the server: Twig accepts a plain string where a
+     * callable is expected. Verified against the vendored Twig 3.6.0.
+     *
+     * The allowlist below covers what a page template legitimately needs.
+     * Anything else raises a SecurityError, which render_with_data() already
+     * catches and degrades to plain placeholder replacement, so a blocked
+     * expression costs an expression rather than the page.
+     *
+     * @return SecurityPolicy
+     */
+    private static function build_security_policy() {
+        return new SecurityPolicy(
+            // Tags
+            array('if', 'for', 'set', 'verbatim', 'apply'),
+            // Filters
+            array(
+                'escape', 'e', 'raw', 'upper', 'lower', 'title', 'capitalize',
+                'trim', 'striptags', 'nl2br', 'length', 'join', 'split',
+                'default', 'number_format', 'date', 'abs', 'round', 'replace',
+                'slice', 'first', 'last', 'keys', 'sort', 'reverse', 'url_encode',
+            ),
+            // Methods on objects: none. Rows are scalars.
+            array(),
+            // Properties on objects: none.
+            array(),
+            // Functions
+            array('range', 'max', 'min', 'random', 'date')
+        );
+    }
+
     private function render_with_data($template_string, $row) {
         $template_string = (string) $template_string;
         if ($template_string === '' || (strpos($template_string, '{{') === false && strpos($template_string, '{%') === false)) {
@@ -640,6 +687,7 @@ class Simplify_Pages_Generator_Public {
             if (self::$twig_loader === null) {
                 self::$twig_loader = new ArrayLoader();
                 self::$twig_env = new Environment(self::$twig_loader);
+                self::$twig_env->addExtension(new SandboxExtension(self::build_security_policy(), true));
             }
             self::$twig_loader->setTemplate('spg_tpl', $template_string);
             return self::$twig_env->render('spg_tpl', $twig_data);

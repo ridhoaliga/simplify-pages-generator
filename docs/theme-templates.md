@@ -79,9 +79,13 @@ That timing is in your favour elsewhere — `wp` fires before `wp_head()`, so yo
 wp_enqueue_style( 'my-product-layout', get_stylesheet_directory_uri() . '/spg/product.css' );
 ```
 
-## The `{{ }}` hazard
+## Your output is re-parsed as a template
 
-Twig runs over your file's **output**. Any literal `{{ ... }}` you emit — Alpine, Vue, Handlebars, Angular — is consumed by Twig and rendered as an **empty string**, with no error anywhere, because the variable is unknown to it. Wrap those regions:
+This is the one thing about theme fragments that surprises people, and it cuts both ways.
+
+Twig runs over your file's **output**, not its source. That is what lets you write `{{spg_name}}` in plain markup. It also means anything else your file emits gets parsed too — including the row values you echo.
+
+**Direction one: your own `{{ }}` disappears.** A literal `{{ ... }}` you emit for Alpine, Vue, Handlebars or Angular is consumed by Twig and rendered as an **empty string**, with no error anywhere, because the variable is unknown to it. Wrap those regions:
 
 ```
 {% verbatim %}
@@ -89,7 +93,13 @@ Twig runs over your file's **output**. Any literal `{{ ... }}` you emit — Alpi
 {% endverbatim %}
 ```
 
-The same applies to the Code Editor source, where SPG warns you on save if it spots non-`spg_` tokens outside a verbatim block.
+**Direction two: a data cell becomes template source.** If a spreadsheet cell contains `{{ ... }}` and your fragment echoes it, Twig evaluates it. Escaping does not prevent this — `spg_the_field()` encodes `<` and quotes, but `{` and `}` are ordinary characters.
+
+SPG therefore runs Twig inside a **sandbox**. Only display-oriented tags and filters are permitted (`if`, `for`, `set`, `verbatim`, `apply`; `upper`, `default`, `date`, `number_format`, `join` and similar), and object methods and properties are unreachable. Anything outside that list raises a security error, which SPG catches and degrades to plain placeholder replacement — so a hostile or malformed cell costs you an expression, not the page and not the server.
+
+Without the sandbox, three ordinary-looking columns are enough to run shell commands: `{{ [spg_c]|map(spg_f)|join }}` with `c = id` and `f = system`. Twig accepts a plain string where a callable is expected. If you ever need a filter the sandbox blocks, widen the allowlist in `build_security_policy()` deliberately rather than removing the sandbox.
+
+The same rules apply to the Code Editor source, which additionally warns you on save if it spots non-`spg_` tokens outside a verbatim block.
 
 ## When something goes wrong
 
