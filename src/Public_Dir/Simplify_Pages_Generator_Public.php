@@ -711,21 +711,14 @@ class Simplify_Pages_Generator_Public {
         // Derive lastmod from the template page rather than the current time:
         // a clock-based value changes on every request and tells crawlers
         // nothing about whether the page actually changed.
-        $template_post = !empty($set['template_page']) ? get_post((int) $set['template_page']) : null;
-        if ($template_post && !empty($template_post->post_modified_gmt) && $template_post->post_modified_gmt !== '0000-00-00 00:00:00') {
-            $lastmod_source = strtotime($template_post->post_modified_gmt . ' UTC');
-        } elseif (!empty($set['last_updated'])) {
-            // Synthetic template posts have no wp_posts row; the set's own
-            // last_updated is the closest honest signal of change.
-            //
-            // It is written with current_time('mysql'), which is site-LOCAL,
-            // while WordPress forces PHP's default timezone to UTC. Passing it
-            // to a bare strtotime() would read a local string as UTC and drift
-            // <lastmod> by the site's whole offset.
-            $lastmod_source = strtotime(get_gmt_from_date($set['last_updated']) . ' UTC');
-        } else {
-            $lastmod_source = time();
-        }
+        // Resolve through the renderer rather than get_post(), so this shares one
+        // definition of "the template post for a set" with the request path. A
+        // set with no page yields a synthetic post whose post_modified_gmt the
+        // renderer has already converted from the set's site-local last_updated.
+        $template_post  = $this->renderer()->resolve_template_post($set);
+        $lastmod_source = ($template_post && !empty($template_post->post_modified_gmt) && $template_post->post_modified_gmt !== '0000-00-00 00:00:00')
+            ? strtotime($template_post->post_modified_gmt . ' UTC')
+            : time();
         $lastmod = gmdate('c', $lastmod_source ?: time());
 
         foreach ($data as $row) {

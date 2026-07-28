@@ -10,6 +10,11 @@ define('SPG_PLUGIN_URL', 'http://example.test/wp-content/plugins/simplify-pages-
 define('SPG_PLUGIN_BASENAME', 'simplify-pages-generator/simplify-pages-generator.php');
 define('SPG_VERSION', '1.1.0');
 
+// Pretend Yoast is active. get_seo_meta_data()'s synthetic-post branch only
+// differs from its fallback when an SEO plugin is installed, so without this
+// the tests covering that branch would pass even with the branch deleted.
+if (!defined('WPSEO_VERSION')) { define('WPSEO_VERSION', '24.0'); }
+
 if (!defined('MINUTE_IN_SECONDS')) { define('MINUTE_IN_SECONDS', 60); }
 if (!defined('HOUR_IN_SECONDS')) { define('HOUR_IN_SECONDS', 3600); }
 if (!defined('DAY_IN_SECONDS')) { define('DAY_IN_SECONDS', 86400); }
@@ -27,8 +32,14 @@ class SPG_Test_State {
     public static $located = [];
     public static $file_data = [];
     public static $logged = [];
+    /** Counts get_post_meta() calls so tests can prove a branch never queried. */
+    public static $post_meta_calls = 0;
+    /** post_id => [meta_key => value] */
+    public static $post_meta = [];
 
     public static function reset() {
+        self::$post_meta_calls = 0;
+        self::$post_meta = [];
         self::$transients = [];
         self::$posts = [];
         self::$can = ['unfiltered_html' => true, 'manage_options' => true];
@@ -54,6 +65,10 @@ function get_post($id) {
 }
 function current_user_can($cap) {
     return !empty(SPG_Test_State::$can[$cap]);
+}
+function get_post_meta($post_id, $key = '', $single = false) {
+    SPG_Test_State::$post_meta_calls++;
+    return SPG_Test_State::$post_meta[$post_id][$key] ?? '';
 }
 function locate_template($names, $load = false, $load_once = true) {
     $names = (array) $names;

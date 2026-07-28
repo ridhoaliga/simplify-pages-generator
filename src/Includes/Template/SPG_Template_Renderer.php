@@ -288,6 +288,11 @@ class SPG_Template_Renderer {
         $created  = (string) ( isset( $set['date_created'] ) ? $set['date_created'] : current_time( 'mysql' ) );
         $modified = (string) ( isset( $set['last_updated'] ) ? $set['last_updated'] : $created );
 
+        // get_gmt_from_date() returns the 1970 epoch for anything it cannot
+        // parse, which would surface as a nonsense <lastmod>. Fall back to now.
+        $created_gmt  = self::to_gmt( $created );
+        $modified_gmt = self::to_gmt( $modified );
+
         return new WP_Post(
             (object) array(
                 'ID'                => self::VIRTUAL_POST_ID,
@@ -297,7 +302,7 @@ class SPG_Template_Renderer {
                 // local. The _gmt fields must really be GMT, or every consumer
                 // (feeds, SEO plugins, sitemap lastmod) drifts by the site's
                 // whole UTC offset.
-                'post_date_gmt'     => get_gmt_from_date( $created ),
+                'post_date_gmt'     => $created_gmt,
                 'post_content'      => '',
                 'post_title'        => $title,
                 'post_excerpt'      => (string) ( isset( $set['virtual_excerpt'] ) ? $set['virtual_excerpt'] : '' ),
@@ -306,7 +311,7 @@ class SPG_Template_Renderer {
                 'ping_status'       => 'closed',
                 'post_name'         => '',
                 'post_modified'     => $modified,
-                'post_modified_gmt' => get_gmt_from_date( $modified ),
+                'post_modified_gmt' => $modified_gmt,
                 'post_parent'       => 0,
                 'guid'              => '',
                 'menu_order'        => 0,
@@ -316,5 +321,22 @@ class SPG_Template_Renderer {
                 'filter'            => 'raw',
             )
         );
+    }
+
+    /**
+     * Site-local datetime string to GMT, falling back to now.
+     *
+     * get_gmt_from_date() answers with the 1970 epoch for anything it cannot
+     * parse, and a virtual page dated 1970 is worse than one dated today.
+     *
+     * @param string $local
+     * @return string
+     */
+    private static function to_gmt( $local ) {
+        $gmt = get_gmt_from_date( $local );
+
+        return ( '' === $gmt || 0 === strpos( $gmt, '1970-01-01' ) )
+            ? get_gmt_from_date( current_time( 'mysql' ) )
+            : $gmt;
     }
 }
