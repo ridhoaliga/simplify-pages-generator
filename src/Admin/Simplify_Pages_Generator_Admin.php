@@ -54,6 +54,18 @@ class Simplify_Pages_Generator_Admin {
         // Enqueue Select2
         wp_enqueue_style('select2', 'https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css', array(), '4.1.0-rc.0');
         wp_enqueue_script('select2', 'https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js', array('jquery'), '4.1.0-rc.0', true);
+
+        // CodeMirror for the template editor. wp_enqueue_code_editor() returns
+        // false when the user has disabled syntax highlighting in their
+        // profile, in which case the field stays a plain textarea.
+        $editor_settings = wp_enqueue_code_editor(array('type' => 'text/html'));
+        if (false !== $editor_settings) {
+            wp_add_inline_script(
+                'code-editor',
+                sprintf('window.spgCodeEditorSettings = %s;', wp_json_encode($editor_settings)),
+                'after'
+            );
+        }
     }
 
     public function add_admin_menu() {
@@ -113,6 +125,15 @@ class Simplify_Pages_Generator_Admin {
         add_action('wp_ajax_spg_get_posts_for_entity_type', array($this, 'ajax_get_posts_for_entity_type'));
 
         add_action('admin_notices', array($this, 'render_admin_notices'));
+
+        add_action('switch_theme', array($this, 'flush_theme_template_cache'));
+    }
+
+    /**
+     * A new theme means a different set of template files.
+     */
+    public function flush_theme_template_cache() {
+        (new \SimplifyPagesGenerator\Includes\Template\SPG_Theme_Template_Scanner())->flush_cache();
     }
 
     public function ajax_get_posts_for_entity_type() {
