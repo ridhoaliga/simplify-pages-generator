@@ -577,10 +577,36 @@ class Simplify_Pages_Generator_Public {
         return $template_string;
     }
 
+    /**
+     * Pick the theme template that renders a virtual page.
+     *
+     * spg-virtual-page.php comes first so a theme can give generated pages a
+     * wrapper of their own. Without it we fall back to the theme's ordinary
+     * singular templates, which are written for real posts: they typically
+     * print the_title() in a heading and wrap everything in an <article> with a
+     * datePublished stamp. On a landing page that produces a second H1 and a
+     * duplicated title above the design's own hero.
+     *
+     * The fallback chain is unchanged, so a theme that does not opt in behaves
+     * exactly as before.
+     *
+     * @param string $template
+     * @return string
+     */
     public function force_page_template($template) {
         global $wp_query;
         if (isset($wp_query->spg_is_virtual_page) && $wp_query->spg_is_virtual_page) {
-            $new_template = locate_template(['page.php', 'single.php', 'singular.php', 'index.php']);
+            $candidates = ['spg-virtual-page.php', 'page.php', 'single.php', 'singular.php', 'index.php'];
+
+            /**
+             * Filters the theme templates considered for a virtual page, in order.
+             *
+             * @param string[] $candidates Template file names.
+             * @param array    $set        The set serving this request.
+             */
+            $candidates = apply_filters('spg_virtual_page_templates', $candidates, (array) $this->virtual_set);
+
+            $new_template = locate_template($candidates);
             if (!empty($new_template)) {
                 return $new_template;
             }
