@@ -248,6 +248,13 @@ class Simplify_Pages_Generator_Public {
         // filter, so it would inject <p>/<br> into hand-written markup. Drop it
         // here; filter_the_content() puts it back once our content is done, so
         // sidebar widgets calling the_content() on other posts keep theirs.
+        //
+        // Known limit: the restore only happens once our own content passes
+        // through the_content. A theme that renders a *different* post's
+        // the_content() before the main loop would see that one post lose its
+        // paragraphs. Restoring any earlier would defeat the removal, and if
+        // the_content is never called at all the removal is invisible anyway,
+        // since wpautop has no other trigger.
         if (SPG_Template_Renderer::SOURCE_ELEMENTOR !== SPG_Template_Renderer::get_source((array) $this->virtual_set)) {
             $this->restore_wpautop = (bool) remove_filter('the_content', 'wpautop');
         }
@@ -278,6 +285,17 @@ class Simplify_Pages_Generator_Public {
             // the_content() call in the page still gets paragraph handling.
             if ($this->restore_wpautop) {
                 add_filter('the_content', 'wpautop');
+
+                // add_filter appends to the end of the priority-10 bucket
+                // rather than wpautop's original slot, which would leave
+                // shortcode_unautop running *before* it. That function exists
+                // purely to strip the <p> wrapping wpautop adds around
+                // block-level shortcodes, so out of order it silently does
+                // nothing. Re-append it to put the pair back in sequence.
+                if (remove_filter('the_content', 'shortcode_unautop')) {
+                    add_filter('the_content', 'shortcode_unautop');
+                }
+
                 $this->restore_wpautop = false;
             }
 
