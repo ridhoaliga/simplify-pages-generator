@@ -259,6 +259,22 @@ class TemplateRendererTest extends TestCase {
         $this->assertStringContainsString('OUTER-OUTPUT-THAT-MUST-SURVIVE', $outer, 'Outer buffer must not be consumed');
     }
 
+    // No automated test covers the non-removable-buffer case that
+    // unwind_buffers() guards against. A fixture exists at
+    // tests/fixtures/fragment-unremovable-buffer.php, but the buffer it opens
+    // cannot be closed by definition, so it swallows the rest of the process:
+    // in-process it eats PHPUnit's own output, and under RunInSeparateProcess
+    // PHPUnit exhausts memory trying to capture it. Reproduce by hand with:
+    //
+    //   php -r 'require "tests/bootstrap.php";
+    //     SPG_Test_State::$located["t.php"] = __DIR__."/tests/fixtures/fragment-unremovable-buffer.php";
+    //     $r = new SimplifyPagesGenerator\Includes\Template\SPG_Template_Renderer();
+    //     var_dump($r->render_body(["template_source"=>"theme_file","theme_template_file"=>"t.php"],
+    //       new WP_Post(["ID"=>1]), [], 0));'
+    //
+    // It must return "" immediately. Before the guard it looped until
+    // max_execution_time killed the request.
+
     public function test_missing_theme_file_falls_back_to_post_content() {
         $body = $this->renderer()->render_body(
             ['template_source' => 'theme_file', 'theme_template_file' => 'nope.php'],

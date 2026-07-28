@@ -178,8 +178,11 @@ class SPG_Template_Renderer {
     /**
      * Execute a fragment and capture its output.
      *
-     * A PHP parse error in the file cannot be caught and will still fatal, the
-     * same as any other theme file. Everything throwable is contained here.
+     * Everything throwable is contained, which since PHP 7 includes a syntax
+     * error in the included file: that arrives as a catchable ParseError, so a
+     * broken fragment costs its own body rather than the whole page. The
+     * genuinely uncatchable cases are memory exhaustion and "Cannot redeclare"
+     * (see the note at the include below).
      *
      * @return string
      */
@@ -199,19 +202,26 @@ class SPG_Template_Renderer {
         ob_start();
 
         try {
+            // include, not include_once: the same fragment may legitimately be
+            // rendered more than once in a request. The cost is that a fragment
+            // declaring a top-level function or class hits an uncatchable
+            // "Cannot redeclare" fatal on the second pass, so the documented
+            // contract asks authors to wrap declarations in function_exists() /
+            // class_exists() - the rule theme authors already follow.
             include $file;
+
+            return $this->unwind_buffers( $level );
         } catch ( \Throwable $e ) {
             $this->log( 'theme template threw: ' . $e->getMessage() );
             $this->unwind_buffers( $level );
-            spg_set_current_row( null );
 
             return '';
+        } finally {
+            // Every path clears the row, so no future branch can forget to.
+            // A fragment calling exit/die still escapes this; PHP gives no way
+            // to intercept that, and the request is ending anyway.
+            spg_set_current_row( null );
         }
-
-        $output = $this->unwind_buffers( $level );
-        spg_set_current_row( null );
-
-        return $output;
     }
 
     /**
@@ -231,14 +241,23 @@ class SPG_Template_Renderer {
      */
     private function unwind_buffers( $level ) {
         while ( ob_get_level() > $level + 1 ) {
-            ob_end_flush();
+            // ob_end_flush() returns false WITHOUT popping when the buffer
+            // refuses to be removed - zlib output compression, or a handler
+            // registered without PHP_OUTPUT_HANDLER_REMOVABLE. Looping on that
+            // spins until max_execution_time kills the request, so give up and
+            // let PHP's shutdown flush deal with the stack instead.
+            if ( ! @ob_end_flush() ) {
+                return '';
+            }
         }
 
         if ( ob_get_level() <= $level ) {
             return '';
         }
 
-        return (string) ob_get_clean();
+        $output = ob_get_clean();
+
+        return false === $output ? '' : (string) $output;
     }
 
     private function log( $message ) {

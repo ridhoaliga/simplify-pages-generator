@@ -196,6 +196,8 @@ This is precisely why decision 6 keeps the fragment scoped to the body. Were Twi
 
 The file is a fragment: no `get_header()`, no `get_footer()`, no `wp_redirect()`, no `exit`. Loop functions such as `the_post()` should be avoided because the include happens on the `wp` hook, before the loop runs.
 
+Two further rules come from the fragment being `include`d rather than `include_once`d, so that the same file can legitimately render more than once in a request. Wrap any top-level `function` or `class` declaration in `function_exists()` / `class_exists()`, or a second render hits an uncatchable `Cannot redeclare` fatal. And leave the output buffer as you found it: a stray `ob_start()` or an extra `ob_end_clean()` is contained by the renderer, but a buffer PHP cannot remove costs the fragment its entire body.
+
 That timing is an advantage elsewhere: `wp` fires before `wp_head()`, so `wp_enqueue_style()` and `wp_enqueue_script()` called from inside the fragment work normally. Per-template assets can be loaded by the template itself.
 
 ## Error handling
@@ -208,7 +210,11 @@ That timing is an advantage elsewhere: `wp` fires before `wp_head()`, so `wp_enq
 | `template_page` and `virtual_title` both empty | Blocked at save time, since `virtual_title` is required once `template_page` is empty. Should a legacy row reach render anyway, the title falls back to `set_name`, so an empty `<title>` is never produced |
 | Fragment throws `Throwable` | Caught; body becomes empty and the page survives |
 
-A PHP **parse error** in a theme file cannot be caught and will still take the page down. That is inherent to PHP and identical to any other theme file; it is stated here so it is not mistaken for an oversight.
+**Correction (2026-07-28, found during implementation):** an earlier version of this section claimed a PHP parse error in a theme file cannot be caught and would take the page down. That is wrong. Since PHP 7, a syntax error in a file reached via `include` arrives as a catchable `ParseError`, so the existing `catch ( \Throwable )` contains it and a broken fragment costs only its own body. Verified by execution.
+
+Two failure modes genuinely are uncatchable and do take the request down: memory exhaustion, and `Cannot redeclare` when a fragment declaring a top-level function or class is included twice in one request. The fragment contract therefore asks authors to guard declarations with `function_exists()` / `class_exists()`, which is already normal practice in theme files.
+
+A third hazard has no catch at all: a fragment that opens an output buffer PHP refuses to remove — zlib output compression, or a handler registered without `PHP_OUTPUT_HANDLER_REMOVABLE`. `ob_end_flush()` returns `false` without popping it, so the renderer's unwind loop stops rather than spinning until `max_execution_time`, and returns an empty body.
 
 ### Compatibility edge case worth locking down
 
